@@ -1,0 +1,254 @@
+UI REFERENCE — OFFLINE-FIRST JOURNALING APP
+File: ui_ref.txt
+Purpose: Visual and interaction direction for the product UI.
+
+1. PRODUCT FEEL
+
+Create a calm, private, thoughtful digital journal. The interface should feel like a well-designed personal notebook, not a social network, productivity dashboard, or messaging app.
+
+Interface type: CLASSIC, QUIET, EDITORIAL.
+Personality: thoughtful, grounded, warm, discreet, dependable.
+Avoid: playful illustrations, loud gradients, excessive rounded cards, gamification, social-media patterns, neon accents, and decorative UI that competes with writing.
+
+The visual hierarchy must prioritize:
+1. Writing and reading journal entries.
+2. Finding past entries.
+3. Understanding whether content is saved locally or synchronized.
+4. Managing private and shared timelines.
+5. Adding and viewing photographs.
+
+Use generous whitespace, restrained borders, clear typography, and a small number of consistent component styles.
+
+2. COLOR SYSTEM
+
+Use a warm paper-inspired neutral palette with a restrained deep evergreen accent. Most of the interface should be neutral. Apply the accent selectively to primary actions, active navigation, selected states, and important focus indicators.
+
+LIGHT THEME
+- App background: #F6F4EE
+- Main surface / editor paper: #FFFEFA
+- Secondary surface: #EEECE4
+- Subtle hover surface: #E8E5DB
+- Primary text: #252A26
+- Secondary text: #626A63
+- Muted text: #858B83
+- Border: #DEDCD2
+- Strong border: #C8C7BB
+- Primary accent / evergreen: #315B4C
+- Accent hover: #264A3D
+- Accent soft background: #E5EEE8
+- Accent text on soft background: #315B4C
+- Focus ring: #789987
+
+DARK THEME
+- App background: #191E1B
+- Main surface / editor paper: #222925
+- Secondary surface: #2A332D
+- Subtle hover surface: #333D36
+- Primary text: #F0F0E8
+- Secondary text: #BEC6BD
+- Muted text: #929D93
+- Border: #39433C
+- Strong border: #4A564D
+- Primary accent: #91B6A0
+- Accent hover: #A7C8B2
+- Accent soft background: #2C4035
+- Accent text on soft background: #C0D8C7
+- Focus ring: #A7C8B2
+
+SEMANTIC COLORS
+Use semantic colors only when communicating a real state. Do not use them as decoration.
+- Success / synced: #3F795A (light), #91C5A0 (dark)
+- Warning / pending sync: #A66B27 (light), #E2B36F (dark)
+- Error / failed action: #B34B43 (light), #E58A80 (dark)
+- Informational: #496F91 (light), #91B5D4 (dark)
+
+Color rules:
+- Keep roughly 80–90% of the interface visually neutral.
+- Use evergreen as the single main brand/action color.
+- Do not use the accent for every icon, border, or label.
+- Never communicate sync state by color alone; pair it with text or an accessible icon.
+- Maintain readable text contrast. Check all text, muted labels, disabled states, and focus indicators.
+- Use semantic colors consistently across the product.
+- Avoid pure black and pure white as the dominant surfaces.
+- Do not introduce extra accent colors without a functional reason.
+
+3. TYPOGRAPHY
+
+Use a two-font system:
+- Display and editorial headings: Newsreader, with a serif fallback such as Georgia.
+- Interface, body, controls, metadata: Inter, with a sans-serif fallback.
+
+If loading two font families adds unnecessary complexity, use Inter throughout the interface and reserve Newsreader for the product wordmark and major page headings.
+
+Typography hierarchy:
+- Page title: 30–36 px, Newsreader, regular or medium weight.
+- Section heading: 20–24 px, Inter or Newsreader, medium weight.
+- Card / entry title: 17–20 px, Inter, semibold.
+- Body and editor text: 16–18 px, Inter, regular; line-height 1.6–1.75.
+- Secondary body text: 14–15 px, line-height 1.5.
+- Metadata, dates, labels: 12–13 px, medium weight.
+- Buttons and form labels: 14–15 px, medium weight.
+
+Typography rules:
+- Prioritize comfortable long-form reading.
+- Keep journal body text at a readable measure; target approximately 60–75 characters per line on desktop.
+- Use sentence case for navigation, buttons, and headings.
+- Avoid all-caps labels except for rare compact metadata.
+- Avoid using many font weights or sizes.
+- Do not use tiny, low-contrast text for important timestamps or sync status.
+
+4. LAYOUT AND SPACING
+
+Use a consistent 4 px spacing base. Prefer spacing values from this scale:
+4, 8, 12, 16, 24, 32, 40, 48, 64 px.
+
+Desktop:
+- Use a two-pane workspace.
+- Sidebar: approximately 240–280 px wide, collapsible.
+- Main content: flexible, with a centered reading/writing column.
+- Journal editor: target 680–760 px maximum width for comfortable writing.
+- Keep the calendar and secondary navigation visually quiet.
+
+Mobile:
+- Use a single-column layout.
+- Provide a compact top bar and simple bottom navigation only if it improves access.
+- Make the editor the primary focus.
+- Ensure touch targets are at least 44 x 44 px.
+- Avoid horizontal scrolling except for intentional photo strips.
+
+Use whitespace and alignment to group content. Do not wrap every element in a card. Prefer a clear page background, subtle dividers, and a few meaningful surfaces.
+
+5. COMPONENT STYLE
+
+Buttons:
+- Primary: evergreen fill, light text, medium weight.
+- Secondary: neutral surface with subtle border.
+- Tertiary: text button with no permanent container.
+- Destructive: semantic error color, used sparingly.
+- Use clear hover, active, disabled, and keyboard-focus states.
+
+Inputs:
+- Neutral surface, subtle border, clear label.
+- On focus, use the accent border and visible focus ring.
+- Keep validation messages close to the relevant field.
+- Do not rely on placeholder text as the only label.
+
+Cards and entry previews:
+- Prefer flat surfaces and subtle separators.
+- Use a small radius, approximately 8–12 px.
+- Avoid heavy shadows and nested cards.
+- Show title, date, short preview, optional tags, photo thumbnails, and sync status with clear hierarchy.
+
+Navigation:
+- Keep labels short and explicit.
+- Active navigation uses a soft accent background and accent text.
+- Do not use color alone to indicate the active destination.
+
+Dialogs and menus:
+- Use restrained surfaces, clear titles, concise descriptions, and obvious actions.
+- Confirm irreversible actions such as permanent deletion.
+- Make invite permissions explicit before generating a link.
+
+Icons:
+- Use one consistent outline icon family, preferably Lucide.
+- Use icons to support labels, not replace important labels.
+- Keep icon stroke weight and sizing consistent.
+
+6. JOURNAL EDITOR
+
+The editor is the central product surface. It should feel like writing on a clean sheet of paper.
+
+- Keep the writing column centered and distraction-free.
+- Use a warm white editor surface in light mode and a slightly raised dark surface in dark mode.
+- Use 16–18 px body text with generous line-height.
+- Make the title visually distinct but not oversized.
+- Keep formatting controls compact and secondary to the text.
+- Provide clear controls for bold, italic, headings, lists, and photo insertion.
+- Keep the save/sync state visible without interrupting writing.
+- New entries must default to Private — Only Me.
+- Make visibility changes deliberate and clearly labeled.
+- Avoid social reactions, likes, follower counts, public engagement metrics, or feed-like distractions.
+
+7. OFFLINE AND SYNC STATES
+
+Sync status is a core usability feature. Use consistent labels:
+- Saved locally: entry is safely stored in the browser.
+- Syncing: upload or synchronization is in progress.
+- Synced: cloud synchronization has completed.
+- Sync failed: synchronization needs attention.
+
+Use a small icon plus a text label where space allows. On compact entry cards, an icon may be used if it has an accessible name and a nearby explanation is available.
+
+Never imply that an entry is synced when it is only saved locally. Do not block writing while offline. Make retry actions clear and preserve local content during failures or conflicts.
+
+8. SHARED TIMELINES AND PRIVACY
+
+Private content must look and behave as the default.
+- Show a clear Private indicator on personal entries.
+- Use explicit visibility controls when moving an entry to a shared timeline.
+- Identify the selected shared timeline by name.
+- Display contributor identity and role where relevant.
+- Distinguish Viewer and Contributor permissions in plain language.
+- Make invite-link scope and role clear before copying or sharing.
+- Avoid visual patterns that make private entries appear public.
+
+9. PHOTOGRAPHY AND MEDIA
+
+- Use restrained, consistent thumbnail dimensions.
+- Prefer natural photographs over decorative stock imagery.
+- Keep photo strips secondary to the journal text.
+- Use rounded corners around 6–10 px.
+- Preserve a clear loading, upload-pending, and upload-failed state.
+- Provide useful alt text for meaningful images.
+- Do not let large images disrupt the reading rhythm.
+
+10. MOTION AND INTERACTION
+
+Use subtle, functional motion only:
+- Short transitions for hover, focus, selection, and opening menus.
+- Avoid bouncing, spring-heavy motion, parallax, and decorative animation.
+- Respect prefers-reduced-motion.
+- Provide immediate feedback when an entry is saved locally.
+- Keep offline writing responsive; network activity must not block typing or local saving.
+
+11. ACCESSIBILITY AND RESPONSIVENESS
+
+- Use semantic HTML and correct heading order.
+- Ensure keyboard navigation for all interactive controls.
+- Provide visible focus states.
+- Associate form labels and error messages with their inputs.
+- Maintain adequate contrast in both themes.
+- Do not use color as the only signal.
+- Support narrow mobile screens, tablets, and wide desktop layouts.
+- Test editor, dialogs, navigation, and sync feedback with keyboard-only interaction.
+
+12. DESIGN PRINCIPLES TO FOLLOW
+
+Apply Refactoring UI-style principles:
+- Establish hierarchy through size, weight, spacing, and contrast before adding color.
+- Use a restrained palette and mostly neutral surfaces.
+- Make important actions visually prominent; make secondary actions quiet.
+- Use consistent spacing and a small set of typography styles.
+- Prefer subtle borders and surface changes over unnecessary shadows.
+- Avoid equal visual emphasis for every element.
+- Design empty, loading, error, offline, and success states intentionally.
+- Start with the content and workflows; add decoration only when it improves clarity.
+
+13. DO NOT DO
+
+- Do not make the product look like a playful social app.
+- Do not use purple-blue SaaS gradients or neon colors.
+- Do not use glassmorphism as the default surface treatment.
+- Do not put every section inside a rounded card.
+- Do not use oversized dashboard metrics or engagement counters.
+- Do not use excessive pill-shaped controls.
+- Do not make the editor visually busy.
+- Do not hide offline or sync failures.
+- Do not use low-contrast beige text on cream backgrounds.
+- Do not sacrifice accessibility for visual subtlety.
+
+FINAL DESIGN DIRECTION
+
+A quiet, classic, editorial journaling interface: warm paper neutrals, deep evergreen accents, serif editorial headings, clean sans-serif interface typography, generous whitespace, restrained components, and explicit privacy and synchronization feedback.
+
+The product should feel like a dependable personal notebook that happens to work offline and support trusted collaboration.
