@@ -1,0 +1,54 @@
+Memora — Development Phases & Tasks
+Phase 1: Project Setup - done
+- T01. Initialize Next.js, TypeScript and Tailwind CSS.
+- T02. Configure design tokens and UI theme.
+- T03. Set up project folder structure.
+- T04. Configure environment variables and GitHub.
+# phase one is completed
+
+Phase 2: UI Development
+- T05. Build sidebar and navigation.
+- T06. Build dashboard layout.
+- T07. Create journal entry preview cards.
+- T08. Make the interface responsive.
+Phase 3: Offline Journal
+- T09. Configure Dexie.js and IndexedDB.
+- T10. Create local entry and attachment schemas.
+- T11. Integrate Tiptap rich-text editor.
+- T12. Implement automatic local saving.
+- T13. Add image compression and local storage.
+- T14. Implement local entry creation, editing and deletion.
+Phase 4: Authentication & Privacy
+- T15. Configure Auth.js.
+- T16. Implement Google OAuth login.
+- T17. Add local PIN/passphrase lock.
+- T18. Make entries private by default.
+Phase 5: Database & Backend
+- T19. Set up Neon PostgreSQL.
+- T20. Configure Drizzle ORM.
+- T21. Create the seven database tables.
+- T22. Add API validation using Zod.
+- T23. Implement timeline access control.
+Phase 6: Cloud Synchronization
+- T24. Build the local mutation queue.
+- T25. Detect online and visibility changes.
+- T26. Implement the sync push API.
+- T27. Implement the sync pull API.
+- T28. Add version-based conflict resolution.
+- T29. Add sync status indicators and retry handling.
+- T30. Prevent multi-tab sync conflicts using Web Locks.
+Phase 7: Image & Media Management
+- T31. Configure Cloudinary.
+- T32. Build the signed-upload API.
+- T33. Implement direct browser-to-Cloudinary uploads.
+- T34. Synchronize attachment metadata.
+Phase 8: Organization & Search
+- T35. Build chronological journal feed.
+- T36. Add monthly calendar view.
+- T37. Implement offline full-text search using MiniSearch.
+- T38. Add tags and filters.
+- T39. Implement ZIP export using JSZip.
+Phase 9: Collaboration
+- T40. Build shared timelines and invitation system.
+- T41. Implement Contributor and Viewer permissions.
+Phase 10: PWA, Testing & Deployment

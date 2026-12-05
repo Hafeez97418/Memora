@@ -1,5 +1,3 @@
-
-
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -7,8 +5,10 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: var(--font-sans);
-  --font-mono: var(--font-geist-mono);
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-serif: var(--font-newsreader), Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-heading: var(--font-newsreader), Georgia, Cambria, "Times New Roman", Times, serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 
   --color-background: var(--bg-app);
   --color-foreground: var(--text-primary);
@@ -20,7 +20,7 @@
   --color-popover-foreground: var(--text-primary);
 
   --color-primary: var(--accent-primary);
-  --color-primary-foreground: var(--bg-surface);
+  --color-primary-foreground: var(--accent-primary-foreground);
 
   --color-secondary: var(--bg-surface-secondary);
   --color-secondary-foreground: var(--text-primary);
@@ -40,7 +40,7 @@
   --color-sidebar: var(--bg-surface);
   --color-sidebar-foreground: var(--text-primary);
   --color-sidebar-primary: var(--accent-primary);
-  --color-sidebar-primary-foreground: var(--bg-surface);
+  --color-sidebar-primary-foreground: var(--accent-primary-foreground);
   --color-sidebar-accent: var(--accent-soft);
   --color-sidebar-accent-foreground: var(--accent-soft-text);
   --color-sidebar-border: var(--border-default);
@@ -61,20 +61,26 @@
   --color-accent-soft: var(--accent-soft);
   --color-accent-soft-text: var(--accent-soft-text);
 
+  --color-status-synced: var(--status-synced);
+  --color-status-synced-soft: var(--status-synced-soft);
+  --color-status-pending: var(--status-pending);
+  --color-status-pending-soft: var(--status-pending-soft);
+  --color-status-failed: var(--status-failed);
+  --color-status-failed-soft: var(--status-failed-soft);
+  --color-status-info: var(--status-info);
+  --color-status-info-soft: var(--status-info-soft);
+
   --radius-sm: calc(var(--radius) * 0.6);
   --radius-md: calc(var(--radius) * 0.8);
   --radius-lg: var(--radius);
-  --radius-xl: calc(var(--radius) * 1.4);
-  --radius-2xl: calc(var(--radius) * 1.8);
-  --radius-3xl: calc(var(--radius) * 2.2);
-  --radius-4xl: calc(var(--radius) * 2.6);
+  --radius-xl: calc(var(--radius) * 1.2);
 }
 
 :root {
   color-scheme: light;
 
   --radius: 0.625rem;
-  --destructive: #DC5555;
+  --destructive: #B34B43;
 
   --bg-app: #F6F4EE;
   --bg-surface: #FFFEFA;
@@ -89,17 +95,27 @@
   --border-strong: #C8C7BB;
 
   --accent-primary: #315B4C;
+  --accent-primary-foreground: #FFFEFA;
   --accent-hover: #264A3D;
   --accent-soft: #E5EEE8;
   --accent-soft-text: #315B4C;
 
   --ring-focus: #789987;
+
+  --status-synced: #3F795A;
+  --status-synced-soft: #E5EEE8;
+  --status-pending: #A66B27;
+  --status-pending-soft: #F5ECDC;
+  --status-failed: #B34B43;
+  --status-failed-soft: #F7E6E4;
+  --status-info: #496F91;
+  --status-info-soft: #E7EFF5;
 }
 
 .dark {
   color-scheme: dark;
 
-  --destructive: #F07878;
+  --destructive: #E58A80;
 
   --bg-app: #191E1B;
   --bg-surface: #222925;
@@ -114,11 +130,21 @@
   --border-strong: #4A564D;
 
   --accent-primary: #91B6A0;
+  --accent-primary-foreground: #191E1B;
   --accent-hover: #A7C8B2;
   --accent-soft: #2C4035;
   --accent-soft-text: #C0D8C7;
 
   --ring-focus: #A7C8B2;
+
+  --status-synced: #91C5A0;
+  --status-synced-soft: #24362B;
+  --status-pending: #E2B36F;
+  --status-pending-soft: #362E20;
+  --status-failed: #E58A80;
+  --status-failed-soft: #3A2523;
+  --status-info: #91B5D4;
+  --status-info-soft: #23303C;
 }
 
 @layer base {
@@ -128,10 +154,22 @@
 
   html {
     @apply font-sans;
+    overflow-x: clip;
   }
 
   body {
-    @apply bg-background text-foreground;
+    @apply bg-background text-foreground antialiased;
+    overflow-x: clip;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
-

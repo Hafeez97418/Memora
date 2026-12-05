@@ -1,0 +1,222 @@
+"use client";
+
+import * as React from "react";
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { HardDrive, Menu, PenLine, Search } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Button } from "@/components/ui/button";
+import { Separator } from "@/components/ui/separator";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import { MemoraBrand } from "./MemoraBrand";
+import {
+  PRIMARY_NAV_ITEMS,
+  SECONDARY_NAV_ITEMS,
+  isNavItemActive,
+} from "./nav-items";
+import { ThemeToggle } from "./ThemeToggle";
+
+export function MobileNavigation() {
+  const pathname = usePathname();
+  const [openedAtPathname, setOpenedAtPathname] = React.useState<string | null>(
+    null
+  );
+  const open = openedAtPathname === pathname;
+
+  const setOpen = (nextOpen: boolean) => {
+    setOpenedAtPathname(nextOpen ? pathname : null);
+  };
+
+  return (
+    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-surface/95 px-3 backdrop-blur-xs sm:px-5 lg:hidden">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <Sheet open={open} onOpenChange={setOpen}>
+          <SheetTrigger
+            render={
+              <Button
+                type="button"
+                variant="ghost"
+                size="icon"
+                aria-label="Open navigation menu"
+                aria-expanded={open}
+              />
+            }
+          >
+            <Menu />
+          </SheetTrigger>
+
+          <SheetContent
+            side="left"
+            className="flex w-[290px] max-w-[85vw] flex-col border-r border-border bg-sidebar p-0"
+          >
+            <SheetHeader className="flex-row items-center justify-between border-b border-border px-4 py-3 text-left">
+              <MemoraBrand onNavigate={() => setOpen(false)} />
+              <SheetTitle className="sr-only">Memora navigation</SheetTitle>
+              <SheetDescription className="sr-only">
+                Navigate between dashboard, journal, calendar, shared timelines,
+                search, and settings.
+              </SheetDescription>
+            </SheetHeader>
+
+            <div className="px-4 pt-4 pb-3">
+              <Button
+                render={
+                  <Link href="/journal/new" onClick={() => setOpen(false)} />
+                }
+                nativeButton={false}
+                className="w-full justify-start"
+              >
+                <PenLine data-icon="inline-start" />
+                New entry
+              </Button>
+            </div>
+
+            <nav
+              aria-label="Mobile navigation"
+              className="flex flex-1 flex-col gap-1 overflow-y-auto px-4 pb-4"
+            >
+              <ul className="flex flex-col gap-1">
+                {PRIMARY_NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavItemActive(pathname, item.href);
+
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        onClick={() => setOpen(false)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-[15px] transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
+                          active
+                            ? "bg-accent font-medium text-accent-foreground before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-r-sm before:bg-primary"
+                            : "text-text-secondary hover:bg-surface-hover hover:text-foreground"
+                        )}
+                      >
+                        <Icon
+                          className={cn(
+                            "size-[18px] shrink-0",
+                            active
+                              ? "text-accent-foreground"
+                              : "text-text-muted"
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+
+              <div className="py-3">
+                <Separator />
+              </div>
+
+              <ul className="flex flex-col gap-1">
+                {SECONDARY_NAV_ITEMS.map((item) => {
+                  const Icon = item.icon;
+                  const active = isNavItemActive(pathname, item.href);
+
+                  return (
+                    <li key={item.href}>
+                      <Link
+                        href={item.href}
+                        onClick={() => setOpen(false)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "relative flex min-h-11 items-center gap-3 rounded-lg px-3 py-2 text-[15px] transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
+                          active
+                            ? "bg-accent font-medium text-accent-foreground before:absolute before:top-2 before:bottom-2 before:left-0 before:w-[3px] before:rounded-r-sm before:bg-primary"
+                            : "text-text-secondary hover:bg-surface-hover hover:text-foreground"
+                        )}
+                      >
+                        <Icon
+                          className={cn(
+                            "size-[18px] shrink-0",
+                            active
+                              ? "text-accent-foreground"
+                              : "text-text-muted"
+                          )}
+                          aria-hidden="true"
+                        />
+                        <span className="truncate">{item.label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+
+            <div className="mt-auto shrink-0">
+              <div className="mx-4 mb-3 flex items-center gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
+                <HardDrive
+                  className="size-3.5 shrink-0 text-status-synced"
+                  aria-hidden="true"
+                />
+                <span className="truncate">Offline notebook ready</span>
+              </div>
+
+              <Separator />
+
+              <div className="flex items-center justify-between gap-2 px-4 py-3">
+                <Link
+                  href="/settings"
+                  onClick={() => setOpen(false)}
+                  className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
+                >
+                  <Avatar className="size-8 shrink-0">
+                    <AvatarFallback className="bg-accent text-xs font-medium text-accent-foreground">
+                      EB
+                    </AvatarFallback>
+                  </Avatar>
+                  <div className="flex min-w-0 flex-col">
+                    <span className="truncate text-sm font-medium leading-tight text-foreground">
+                      Elena Brooks
+                    </span>
+                    <span className="truncate text-xs leading-tight text-text-muted">
+                      Private notebook
+                    </span>
+                  </div>
+                </Link>
+                <ThemeToggle compact />
+              </div>
+            </div>
+          </SheetContent>
+        </Sheet>
+
+        <MemoraBrand />
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1.5">
+        <Button
+          render={<Link href="/search" />}
+          nativeButton={false}
+          variant="ghost"
+          size="icon"
+          aria-label="Search entries"
+        >
+          <Search />
+        </Button>
+
+        <Button
+          render={<Link href="/journal/new" />}
+          nativeButton={false}
+          aria-label="New entry"
+          className="px-3 sm:px-4"
+        >
+          <PenLine data-icon="inline-start" />
+          <span className="hidden sm:inline">New entry</span>
+        </Button>
+      </div>
+    </header>
+  );
+}

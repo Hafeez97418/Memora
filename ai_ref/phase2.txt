@@ -1,0 +1,240 @@
+# Memora — Phase 2: UI Development
+
+Act as a senior frontend engineer. Your task is to implement **Phase 2: UI Development** of Memora, an offline-first collaborative journaling web application.
+
+Complete the following tasks directly in the existing project. Do not just provide instructions or code snippets. Inspect the repository, understand its current structure, and implement the changes.
+
+## 1. Project Context
+
+- Framework: Next.js App Router
+- Language: TypeScript
+- Styling: Tailwind CSS
+- Icons: Lucide React
+- Product: Memora — a personal, private digital journaling application.
+
+Before coding:
+1. Inspect the existing project structure.
+2. Identify installed dependencies and existing components.
+3. Read `ui_ref.txt` for the design system.
+4. Preserve existing configurations and functionality.
+5. Reuse existing components instead of creating unnecessary duplicates.
+
+## 2. Design Direction
+
+Follow the visual identity defined in `ui_ref.txt`.
+
+**Interface personality:** Classic, quiet, editorial.
+
+The interface should feel like a premium digital notebook rather than a generic SaaS dashboard or social media application.
+
+### Color Palette
+
+Light theme:
+- App background: `#F6F4EE`
+- Main surface: `#FFFEFA`
+- Secondary surface: `#EEECE4`
+- Hover surface: `#E8E5DB`
+- Primary text: `#252A26`
+- Secondary text: `#626A63`
+- Muted text: `#858B83`
+- Border: `#DEDCD2`
+- Primary accent: `#315B4C`
+- Accent hover: `#264A3D`
+- Accent soft background: `#E5EEE8`
+
+### Typography
+- Headings: Newsreader (serif).
+- Body and interface: Inter (sans-serif).
+- Journal entry titles: 17–20px.
+- Section headings: 20–24px.
+- Body text: 16–18px.
+- Metadata: 12–13px.
+- Maintain comfortable line spacing and clear visual hierarchy.
+
+### UI Principles
+- Use whitespace to establish hierarchy.
+- Keep borders subtle.
+- Avoid excessive shadows, gradients, glassmorphism and rounded cards.
+- Use consistent spacing based on a 4px spacing scale.
+- Keep buttons and interactive elements visually consistent.
+- Use Lucide icons with consistent sizing.
+- Prioritize readability and distraction-free writing.
+
+## 3. Tasks to Implement
+
+### T05 — Sidebar and Navigation
+
+Build a clean, functional application sidebar.
+
+Include:
+- Memora logo and application name.
+- New Entry button.
+- Home / Dashboard navigation.
+- My Journal navigation.
+- Calendar navigation.
+- Shared Timelines navigation.
+- Search access.
+- Settings navigation.
+- User profile section at the bottom.
+
+Requirements:
+- Clearly highlight the active navigation item.
+- Use Lucide icons.
+- Provide subtle hover states.
+- Keep the sidebar fixed on desktop.
+- On mobile, convert it into a collapsible drawer or suitable mobile navigation.
+- Ensure navigation links use appropriate Next.js routing.
+- Do not create non-functional buttons.
+
+### T06 — Dashboard Layout
+
+Build the main dashboard.
+
+Include:
+- A welcoming heading.
+- Current date.
+- A prominent New Entry action.
+- A recent journal entries section.
+- A section for quick navigation or useful journal information.
+- An appropriate empty state when no entries exist.
+
+Layout requirements:
+- Desktop: sidebar + main content area.
+- Main content should have a comfortable maximum width.
+- Maintain generous spacing.
+- Use a clear heading hierarchy.
+- Avoid unnecessary dashboard statistics or decorative widgets.
+
+### T07 — Journal Entry Preview Cards
+
+Create a reusable journal entry preview component.
+
+Each preview should support:
+- Entry title.
+- Short text excerpt.
+- Entry date.
+- Last edited timestamp, if available.
+- Tags.
+- Optional image thumbnail.
+- Sync status indicator.
+
+Sync states to visually support:
+- Saved Locally.
+- Syncing.
+- Synced.
+- Sync Failed.
+
+Requirements:
+- Use subtle visual indicators.
+- Make the entire preview appropriately clickable.
+- Provide hover and focus states.
+- Handle long titles and excerpts gracefully.
+- Support entries with and without images or tags.
+- Use realistic mock data only if actual entry data is not available.
+
+Keep the component reusable for future journal feeds and search results.
+
+### T08 — Responsive Design
+
+Ensure all Phase 2 components work across:
+
+- Mobile: 320px–767px.
+- Tablet: 768px–1023px.
+- Desktop: 1024px and above.
+
+Requirements:
+- No horizontal overflow.
+- Sidebar adapts to mobile navigation.
+- Dashboard content adjusts naturally.
+- Entry previews stack appropriately.
+- Text remains readable.
+- Buttons and touch targets should be at least 44px high.
+- Maintain consistent spacing across screen sizes.
+- Ensure images resize without distortion.
+
+## 4. Component Architecture
+
+Use reusable components and keep responsibilities separated.
+
+Suggested structure (adapt to the existing project):
+
+```text
+src/
+  app/
+    dashboard/
+      page.tsx
+    layout.tsx
+    page.tsx
+  components/
+    layout/
+      Sidebar.tsx
+      MobileNavigation.tsx
+      DashboardLayout.tsx
+    dashboard/
+      DashboardHeader.tsx
+      RecentEntries.tsx
+      EmptyState.tsx
+    journal/
+      EntryPreviewCard.tsx
+      SyncStatus.tsx
+  lib/
+    utils.ts
+```
+
+Do not force this structure if the repository already follows a different convention.
+
+## 5. Functional Requirements
+
+- Navigation should work.
+- New Entry should navigate to an appropriate editor route or existing entry creation flow.
+- Journal preview cards should navigate to an appropriate entry route.
+- Active navigation state should update correctly.
+- Mobile navigation should open and close correctly.
+- All interactive elements should have appropriate hover, focus and active states.
+- Use mock entries only as temporary UI data.
+- Do not introduce unnecessary backend functionality.
+
+## 6. Scope Restrictions
+
+This phase is strictly frontend UI development.
+
+Do NOT implement:
+- Database integration.
+- Authentication.
+- Cloud synchronization.
+- Dexie.js or IndexedDB functionality.
+- Cloudinary uploads.
+- Collaboration APIs.
+
+These belong to later development phases.
+
+Do not rewrite existing project architecture or remove working features.
+
+## 7. Quality Checks
+
+After implementation:
+
+1. Run the project and inspect the rendered UI.
+2. Fix TypeScript errors.
+3. Fix ESLint errors.
+4. Check all navigation interactions.
+5. Test mobile, tablet and desktop layouts.
+6. Check for horizontal overflow.
+7. Verify that all buttons and links have meaningful behavior.
+8. Confirm that the design follows `ui_ref.txt`.
+
+## 8. Completion Report
+
+When finished, provide:
+
+- Tasks completed: T05, T06, T07 and T08.
+- Files created.
+- Files modified.
+- Components implemented.
+- Any dependencies installed.
+- Tests and build commands executed.
+- Any remaining issues or incomplete functionality.
+
+**Definition of Done:** Memora should have a polished, responsive dashboard with working navigation, reusable journal preview cards and a consistent editorial visual identity. The UI must be ready for integration with the local database and journal editor in Phase 3.
+
+NOTE: refer ui_ref.txt for more UI details, also I am using shadcn ui and lucide-react icons
