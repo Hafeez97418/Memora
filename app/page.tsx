@@ -9,7 +9,18 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card"
+import { neon } from '@neondatabase/serverless';
 
+
+async function create(formData: FormData) {
+  'use server';
+  // Connect to the Neon database
+  const sql = neon(`${process.env.DATABASE_URL}`);
+  const comment = formData.get('comment');
+  // Insert the comment from the form into the Postgres database
+  const rawQuery = `INSERT INTO comments (comment) VALUES ($1)`;
+  await sql.query(rawQuery, [comment]);
+}
 
 
 function ExampleCard() {
@@ -18,11 +29,14 @@ function ExampleCard() {
       <CardHeader>
         <CardTitle>Project Overview</CardTitle>
         <CardDescription>
-          Track progress and recent activity for your Next.js app.
+          this is just an example
         </CardDescription>
       </CardHeader>
       <CardContent>
-        Your design system is ready. Start building your next component.
+        <form action={create}>
+          <input type="text" placeholder="write a comment" name="comment" />
+          <button type="submit">Submit</button>
+        </form>
       </CardContent>
     </Card>
   )
@@ -35,3 +49,4 @@ export default function Home() {
     </div>
   );
 }
+
