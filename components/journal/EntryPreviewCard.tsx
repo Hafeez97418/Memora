@@ -4,7 +4,7 @@ import { Lock, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import type { JournalEntry } from "@/lib/types/journal";
-import { formatEntryDate, formatLastEdited } from "@/lib/mock-entries";
+import { formatEntryDate, formatLastEdited } from "@/lib/utils/date";
 import { SyncStatus } from "./SyncStatus";
 
 interface EntryPreviewCardProps {
@@ -99,13 +99,27 @@ export function EntryPreviewCard({ entry, className }: EntryPreviewCardProps) {
 
           {hasThumbnail && entry.thumbnailUrl && (
             <div className="relative aspect-[16/10] w-full shrink-0 overflow-hidden rounded-lg border border-border/80 bg-secondary sm:h-[96px] sm:w-[128px] sm:aspect-auto">
-              <Image
-                src={entry.thumbnailUrl}
-                alt={entry.thumbnailAlt ?? `Photograph attached to ${entry.title}`}
-                fill
-                sizes="(max-width: 639px) 100vw, 128px"
-                className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
-              />
+              {entry.thumbnailUrl.startsWith("data:") ||
+              entry.thumbnailUrl.startsWith("blob:") ? (
+                /* eslint-disable-next-line @next/next/no-img-element */
+                <img
+                  src={entry.thumbnailUrl}
+                  alt={
+                    entry.thumbnailAlt ?? `Photograph attached to ${entry.title}`
+                  }
+                  className="size-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+              ) : (
+                <Image
+                  src={entry.thumbnailUrl}
+                  alt={
+                    entry.thumbnailAlt ?? `Photograph attached to ${entry.title}`
+                  }
+                  fill
+                  sizes="(max-width: 639px) 100vw, 128px"
+                  className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+              )}
             </div>
           )}
         </div>

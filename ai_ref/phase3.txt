@@ -1,0 +1,422 @@
+
+# Memora — Phase 3: Offline Journal Development
+
+Act as a senior full-stack engineer specializing in Next.js, TypeScript, IndexedDB, Dexie.js and Tiptap.
+
+Your task is to **implement Phase 3 (T09–T14) directly in the existing Memora codebase**. Do not just provide instructions or sample code. Inspect the repository, implement the features, run the application and verify the results.
+
+The central requirement is:
+
+**A user must be able to create, edit, view and delete journal entries entirely offline. Entries must survive browser refreshes and remain available without an internet connection.**
+
+---
+
+## 1. Understand the Existing Project
+
+Before making changes:
+
+1. Inspect the complete project structure.
+2. Review `package.json` and existing dependencies.
+3. Inspect the current journal routes and components.
+4. Review `lib/types/journal.ts` and `lib/mock-entries.ts`.
+5. Review `ui_ref.txt` and preserve the existing design system.
+6. Understand the existing `/journal`, `/journal/new` and `/journal/[id]` routes.
+7. Identify which components currently depend on mock data.
+
+Preserve all completed Phase 2 functionality.
+
+Do not rebuild the sidebar, dashboard, navigation or responsive layouts.
+
+---
+
+## 2. Technology Requirements
+
+Use:
+
+- Dexie.js — IndexedDB database management.
+- dexie-react-hooks — Reactive database queries.
+- Tiptap — Rich-text journal editor.
+- browser-image-compression — Client-side image compression.
+- TypeScript — Strict typing.
+- Existing Next.js App Router architecture.
+
+Install only missing dependencies. Do not duplicate existing packages.
+
+---
+
+# 3. Tasks to Implement
+
+## T09 — Configure Dexie.js and IndexedDB
+
+Create a centralized local database configuration.
+
+Requirements:
+
+1. Create a Dexie database for Memora.
+2. Configure database versioning and schema migrations.
+3. Create reusable database access functions.
+4. Use IndexedDB as the primary source of truth for journal entries.
+5. Support reactive queries through `useLiveQuery`.
+6. Ensure all database access happens in browser-side code.
+7. Handle database initialization and errors gracefully.
+
+Create a clean database architecture that can be extended for cloud synchronization in Phase 6.
+
+Do not make any database requests to a server for ordinary journal operations.
+
+## T10 — Create Local Entry and Attachment Schemas
+
+Design TypeScript interfaces and Dexie tables.
+
+### Journal Entry
+
+Include:
+
+- `id`
+- `title`
+- `body_markdown`
+- `body_json` (for preserving Tiptap document structure)
+- `entry_date`
+- `created_at`
+- `updated_at`
+- `location_name` (optional)
+- `latitude` (optional)
+- `longitude` (optional)
+- `version`
+- `deleted_at` (nullable)
+- `sync_state`
+
+### Entry Attachment
+
+Include:
+
+- `id`
+- `entry_id`
+- `local_blob`
+- `local_thumb_data_url`
+- `mime_type`
+- `width`
+- `height`
+- `file_size_bytes`
+- `sort_order`
+- `created_at`
+- `deleted_at`
+
+Use appropriate relationships and indexes.
+
+Important:
+
+- Use stable UUID identifiers generated on the client.
+- Store original compressed images as Blob objects in IndexedDB.
+- Store 300px thumbnails for quick offline display.
+- Preserve metadata required for future Cloudinary synchronization.
+- Support multiple images per entry.
+- Limit each entry to a maximum of five photos.
+
+Also prepare the local data model for future tags and timeline relationships without implementing cloud database functionality.
+
+## T11 — Integrate Tiptap Rich-Text Editor
+
+Replace the existing `/journal/new` draft preview with a working journal editor.
+
+Required formatting:
+
+- Bold.
+- Italic.
+- Bullet lists.
+- Headings.
+- Placeholder text.
+
+Editor layout:
+
+- Minimal title input.
+- Date display or date selector.
+- Large distraction-free writing area.
+- Formatting toolbar.
+- Photo attachment control.
+- Save status indicator.
+- Back navigation.
+
+Design requirements:
+
+- Follow the editorial style in `ui_ref.txt`.
+- Use Newsreader for appropriate journal headings and Inter for interface text.
+- Keep the writing area comfortable and readable.
+- Make the editor responsive.
+- Avoid unnecessary toolbars and visual clutter.
+
+Technical requirements:
+
+- Store the Tiptap document as JSON.
+- Maintain a Markdown representation in `body_markdown` for future compatibility with the backend specification.
+- Restore the document correctly when editing an existing entry.
+- Avoid SSR hydration problems by isolating Tiptap and IndexedDB functionality in client components.
+
+## T12 — Implement Automatic Local Saving
+
+Implement reliable autosaving.
+
+Requirements:
+
+1. Save new entries automatically to IndexedDB.
+2. Save changes to existing entries automatically.
+3. Use a short debounce interval to avoid writing on every keystroke.
+4. Update `updated_at` whenever content changes.
+5. Preserve the original `created_at`.
+6. Show the following save states:
+   - Saving...
+   - Saved locally
+   - Save failed
+7. Flush pending changes when the editor loses focus or the user navigates away, where practical.
+8. Do not lose the latest editor content during route changes.
+9. Handle IndexedDB failures without silently discarding user input.
+
+The save indicator must reflect the actual result of the IndexedDB transaction. Never display "Saved locally" before the write succeeds.
+
+Autosave must work without internet connectivity.
+
+## T13 — Add Image Compression and Local Storage
+
+Implement photo attachments in the editor.
+
+Requirements:
+
+1. Allow users to select images from their device.
+2. Support JPEG, PNG and other common browser-supported image inputs.
+3. Compress selected images using `browser-image-compression`.
+4. Convert compressed output to WebP where supported.
+5. Limit attachments to five images per entry.
+6. Generate 300px thumbnails.
+7. Store compressed image Blobs and thumbnails in IndexedDB.
+8. Display image previews immediately after successful local storage.
+9. Allow users to remove attachments.
+10. Preserve attachment ordering.
+11. Show useful errors for unsupported files or compression failures.
+
+Important:
+
+- Do not upload images to Cloudinary in this phase.
+- Do not send image binaries to Next.js API routes.
+- Do not store full image binaries as Base64 strings.
+- Use object URLs for displaying local Blob images and revoke them when no longer needed.
+- Handle large files without freezing the editor.
+
+## T14 — Implement Local Entry CRUD
+
+Connect the existing journal interface to Dexie.
+
+Implement:
+
+### Create
+
+- Clicking New Entry opens the editor.
+- Create a local entry with a stable ID.
+- Save its initial state in IndexedDB.
+- Navigate to the created entry appropriately.
+
+### Read
+
+- Load entries from IndexedDB.
+- Display them in the existing dashboard and journal feed.
+- Load individual entries using `/journal/[id]`.
+- Display attached photos and metadata.
+- Support empty states.
+
+### Update
+
+- Open an existing entry.
+- Restore its title, content, date and attachments.
+- Save modifications automatically.
+- Update its timestamp.
+
+### Delete
+
+- Add a delete action with a confirmation dialog.
+- Remove the entry and its local attachments consistently.
+- Ensure deleted entries disappear from dashboard and journal views.
+
+Use reactive Dexie queries so that the dashboard and journal feed update automatically when entries change.
+
+Replace `lib/mock-entries.ts` as the source of truth with real IndexedDB data. Keep mock data only if needed for isolated UI development or tests.
+
+---
+
+# 4. Integration With Existing Phase 2 UI
+
+Preserve and reuse:
+
+- `EntryPreviewCard`
+- `SyncStatus`
+- `JournalFeed`
+- `RecentEntries`
+- `EmptyState`
+- `DashboardLayout`
+- Existing sidebar and navigation.
+
+Connect these components to actual local database records.
+
+For Phase 3:
+
+- New entries should show `Saved locally`.
+- Do not show `Synced` because cloud synchronization is not implemented yet.
+- Keep the existing sync status component reusable for Phase 6.
+- Ensure dashboard, journal feed and individual entry pages all display consistent data.
+
+Keep the current Memora color palette, typography, spacing and responsive behavior.
+
+---
+
+# 5. Suggested Architecture
+
+Adapt this structure to the existing repository rather than blindly duplicating folders.
+
+```text
+lib/
+  db/
+    database.ts
+    schema.ts
+    entry-repository.ts
+    attachment-repository.ts
+
+  hooks/
+    use-entries.ts
+    use-entry.ts
+
+  types/
+    journal.ts
+
+  utils/
+    markdown.ts
+    image-compression.ts
+
+components/
+  journal/
+    JournalEditor.tsx
+    EditorToolbar.tsx
+    EntryTitleInput.tsx
+    EntryAttachments.tsx
+    ImageUploader.tsx
+    SaveIndicator.tsx
+    EntryPreviewCard.tsx
+
+app/
+  (workspace)/
+    journal/
+      page.tsx
+      new/
+        page.tsx
+      [id]/
+        page.tsx
+```
+
+Keep database operations out of presentation components wherever practical.
+
+---
+
+# 6. Important Architectural Constraints
+
+- IndexedDB is the primary read/write authority.
+- Journal creation and editing must never require an internet connection.
+- Do not introduce PostgreSQL or Neon integration.
+- Do not implement Cloudinary uploads.
+- Do not implement Auth.js or OAuth.
+- Do not implement the sync worker or sync APIs.
+- Do not implement collaborative timelines.
+- Do not remove existing Phase 2 functionality.
+- Keep the data model compatible with the future synchronization architecture.
+- Avoid unnecessary dependencies.
+- Avoid `any` types.
+- Handle errors explicitly.
+- Ensure browser-only APIs are never accessed during server rendering.
+
+---
+
+# 7. Testing and Acceptance Criteria
+
+Do not consider Phase 3 complete until these scenarios work.
+
+### Database tests
+
+- [ ] Dexie database initializes successfully.
+- [ ] Entries can be inserted, read, updated and deleted.
+- [ ] Attachments are stored as Blobs.
+- [ ] Database records survive browser refreshes.
+
+### Editor tests
+
+- [ ] New Entry opens a working Tiptap editor.
+- [ ] Title and rich-text content can be entered.
+- [ ] Bold, italic, headings and bullet lists work.
+- [ ] Existing entries restore their formatting correctly.
+
+### Autosave tests
+
+- [ ] New entries save automatically.
+- [ ] Existing entries update automatically.
+- [ ] Save indicator reflects actual database writes.
+- [ ] Refreshing the browser does not lose saved content.
+
+### Image tests
+
+- [ ] Images can be selected.
+- [ ] Compression works.
+- [ ] WebP output is used where supported.
+- [ ] Thumbnails are generated.
+- [ ] Images remain visible after refresh.
+- [ ] Images can be removed.
+- [ ] More than five images cannot be attached to one entry.
+
+### Offline tests
+
+- [ ] Create an entry with Wi-Fi disabled.
+- [ ] Edit an entry with Wi-Fi disabled.
+- [ ] Attach a photo while offline.
+- [ ] Refresh the browser while offline.
+- [ ] Confirm that entries and photos remain available.
+- [ ] Navigate between dashboard, journal and entry pages while offline.
+
+### CRUD tests
+
+- [ ] Create, read, update and delete operations work.
+- [ ] Dashboard updates when entries change.
+- [ ] Journal feed updates when entries change.
+- [ ] Empty states display correctly.
+- [ ] Deleted entries and attachments are removed consistently.
+
+---
+
+# 8. Final Verification
+
+Run the appropriate project commands:
+
+1. TypeScript checks.
+2. ESLint.
+3. Production build.
+4. Automated tests.
+5. Browser tests for offline persistence and editor functionality.
+
+Fix all errors introduced by your changes.
+
+Do not claim that offline functionality works unless you have actually tested it.
+
+## 9. Completion Report
+
+When finished, report:
+
+- T09–T14 completion status.
+- Dependencies installed.
+- Files created.
+- Files modified.
+- Database schema and indexes implemented.
+- Editor functionality implemented.
+- Autosave behavior.
+- Image compression and storage behavior.
+- Offline tests performed and their results.
+- Build and lint results.
+- Remaining issues.
+
+**Definition of Done:**
+
+A user can open Memora, create a journal entry, write formatted content, attach up to five compressed photos, automatically save everything to IndexedDB, refresh the browser without losing data, reopen and edit the entry, and delete it — all without an internet connection.
+
+Implement the complete phase, not just the visual interface.

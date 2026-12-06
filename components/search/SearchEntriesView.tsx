@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { EntryPreviewCard } from "@/components/journal/EntryPreviewCard";
 import { EmptyState } from "@/components/dashboard/EmptyState";
+import { useEntries } from "@/lib/hooks/use-entries";
 
 interface SearchEntriesViewProps {
   entries: JournalEntry[];
@@ -86,12 +87,16 @@ export function SearchEntriesView({ entries }: SearchEntriesViewProps) {
       {results.length === 0 ? (
         <EmptyState
           icon={Search}
-          title="No matching entries found"
-          description={`Nothing in your journal matched “${query.trim()}”. Try a broader word or clear the search.`}
+          title={query.trim() ? "No matching entries found" : "Nothing to search yet"}
+          description={
+            query.trim()
+              ? `Nothing in your journal matched “${query.trim()}”. Try a broader word or clear the search.`
+              : "Write your first journal entry and you will be able to search titles, notes, and tags here offline."
+          }
           actionLabel="New entry"
           actionHref="/journal/new"
-          secondaryActionLabel="Clear search"
-          onSecondaryAction={() => setQuery("")}
+          secondaryActionLabel={query.trim() ? "Clear search" : undefined}
+          onSecondaryAction={query.trim() ? () => setQuery("") : undefined}
         />
       ) : (
         <div className="flex flex-col gap-3.5">
@@ -102,4 +107,19 @@ export function SearchEntriesView({ entries }: SearchEntriesViewProps) {
       )}
     </div>
   );
+}
+
+export function SearchWorkspace() {
+  const { entries, isLoading } = useEntries();
+
+  if (isLoading) {
+    return (
+      <div aria-label="Loading search" className="flex flex-col gap-6">
+        <div className="h-10 w-36 rounded-md bg-secondary" />
+        <div className="h-11 w-full rounded-lg bg-secondary" />
+      </div>
+    );
+  }
+
+  return <SearchEntriesView entries={entries} />;
 }

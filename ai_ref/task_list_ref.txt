@@ -6,25 +6,30 @@ Phase 1: Project Setup - done
 - T04. Configure environment variables and GitHub.
 # phase one is completed
 
-Phase 2: UI Development
+Phase 2: UI Development - done 
 - T05. Build sidebar and navigation.
 - T06. Build dashboard layout.
 - T07. Create journal entry preview cards.
-- T08. Make the interface responsive.
-Phase 3: Offline Journal
+- T08. Make the interface responsive. 
+# phase two completed 
+
+
+Phase 3: Offline Journal - done
 - T09. Configure Dexie.js and IndexedDB.
 - T10. Create local entry and attachment schemas.
 - T11. Integrate Tiptap rich-text editor.
 - T12. Implement automatic local saving.
 - T13. Add image compression and local storage.
 - T14. Implement local entry creation, editing and deletion.
+# phase three completed
+
 Phase 4: Authentication & Privacy
 - T15. Configure Auth.js.
 - T16. Implement Google OAuth login.
 - T17. Add local PIN/passphrase lock.
 - T18. Make entries private by default.
 Phase 5: Database & Backend
-- T19. Set up Neon PostgreSQL.
+- T19. Set up Neon PostgreSQL. -done 
 - T20. Configure Drizzle ORM.
 - T21. Create the seven database tables.
 - T22. Add API validation using Zod.

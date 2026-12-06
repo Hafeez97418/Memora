@@ -1,0 +1,84 @@
+Tasks Completed
+  • T09 — Dexie.js & IndexedDB: Centralized browser-only Dexie database (memora_local_db, v1) with lazy initialization, graceful
+  error reporting, and reactive useLiveQuery hooks.
+  • T10 — Local Entry & Attachment Schemas: Strict TypeScript models and Dexie tables for entries (id, title, body_markdown,
+  body_json, entry_date, created_at, updated_at, location_name, latitude, longitude, version, deleted_at, sync_state, plus
+  future-ready tags, visibility, timeline_id, timeline_name) and attachments (id, entry_id, local_blob, local_thumb_data_url,
+  mime_type, width, height, file_size_bytes, sort_order, created_at, deleted_at, plus future-ready Cloudinary metadata).
+  • T11 — Tiptap Rich-Text Editor: Replaced the /journal/new placeholder with a distraction-free editorial Tiptap editor
+  supporting Bold, Italic, Headings (H2, H3), Bullet lists, Undo/Redo, placeholder text, date picker, tags, Tiptap JSON
+  persistence, and deterministic Markdown serialization (body_markdown).
+  • T12 — Automatic Local Saving: Debounced (450ms) serialized write queue to IndexedDB with flush-on-blur, visibilitychange,
+  pagehide, back-link navigation, and unmount cleanup. Displays Draft, Saving..., Saved locally (only after the Dexie write
+  resolves), and Save failed with an inline Retry button while preserving user input. Preserves created_at, increments version,
+  and updates updated_at.
+  • T13 — Image Compression & Local Storage: Local client-side compression via browser-image-compression (useWebWorker: false to
+  prevent external CDN calls while offline), automatic WebP encoding where supported, 300px thumbnail generation, Blob storage in
+  IndexedDB (no Base64 full binaries), strict 5-photo cap per entry, attachment reordering/removal, and full-size Blob lightbox
+  viewer with explicit URL.createObjectURL / URL.revokeObjectURL lifecycle cleanup.
+  • T14 — Local Entry CRUD & Reactive UI Integration: Connected Dashboard, My Journal, Entry Editor (/journal/new &
+  /journal/[id]), Calendar, Search, and Shared Timelines to live IndexedDB queries via useEntries and useEntry, with AlertDialog
+  delete confirmation removing both entries and attachments atomically. Added lightweight offline app-shell caching in
+  public/sw.js so offline browser reloads and route navigation work seamlessly.
+  Dependencies Installed
+
+  • No new npm packages were added (dexie, dexie-react-hooks, @tiptap/*, browser-image-compression, uuid, date-fns were already
+  installed).
+  • Added shadcn/ui source components: components/ui/alert-dialog.tsx and components/ui/dialog.tsx.
+  Files Created
+
+  • Database & Repositories: lib/db/schema.ts, lib/db/database.ts, lib/db/entry-repository.ts, lib/db/attachment-repository.ts
+  • Utilities & Hooks: lib/utils/markdown.ts, lib/utils/image-compression.ts, lib/utils/date.ts, lib/hooks/use-entries.ts,
+  lib/hooks/use-entry.ts
+  • Editor & Live Workspaces: components/journal/JournalEditor.tsx, components/journal/EditorToolbar.tsx,
+  components/journal/EntryTitleInput.tsx, components/journal/EntryAttachments.tsx, components/journal/ImageUploader.tsx,
+  components/journal/SaveIndicator.tsx, components/journal/DeleteEntryDialog.tsx, components/journal/EntryWorkspace.tsx,
+  components/journal/JournalWorkspace.tsx, components/dashboard/DashboardWorkspace.tsx,
+  components/shared/SharedTimelinesWorkspace.tsx
+  • Offline App-Shell Caching: public/sw.js, components/providers/OfflineShellRegistrar.tsx
+  Files Modified / Removed
+  • lib/types/journal.ts — Added LocalJournalEntry, LocalEntryAttachment, SaveStatus, and AttachmentUploadState.
+  • app/globals.css — Added .memora-editor .ProseMirror editorial typography and placeholder rules.
+  • app/layout.tsx — Wired <OfflineShellRegistrar />.
+  • components/journal/EntryPreviewCard.tsx — Switched date helpers to lib/utils/date.ts and rendered local data:/blob:
+  thumbnails via native <img> so offline thumbnails never hit /_next/image.
+  • app/(workspace)/dashboard/page.tsx/dashboard/page.tsx), app/(workspace)/journal/page.tsx/journal/page.tsx),
+  app/(workspace)/journal/new/page.tsx/journal/new/page.tsx), app/(workspace)/journal/[id]/page.tsx
+  file:///home/Hafeez/Desktop/work/memora/app/(workspace)/journal/[id]/page.tsx, app/(workspace)/calendar/page.tsx/calendar/page.
+  tsx), app/(workspace)/search/page.tsx/search/page.tsx), app/(workspace)/shared/page.tsx/shared/page.tsx) — Connected all
+  workspace routes to live IndexedDB data.
+  • components/calendar/JournalCalendarView.tsx, components/search/SearchEntriesView.tsx, components/settings/SettingsView.tsx —
+  Added live IndexedDB workspace wrappers and updated offline storage copy.
+  • Removed obsolete components/journal/DraftEditorPreview.tsx.
+
+  Database Schema & Indexes
+
+  • entries: "id, entry_date, updated_at, created_at, sync_state, deleted_at, timeline_id, *tags"
+  • attachments: "id, entry_id, sort_order, created_at, deleted_at, [entry_id+sort_order]"
+
+  Verification & Offline Test Results
+
+  • bunx next typegen && bunx tsc --noEmit — Passed (0 errors).
+  • bun run lint — Passed (0 errors, 0 warnings).
+  • bun run build — Passed (all 13 routes built cleanly with Cache Components & Partial Prefetching).
+  • Playwright End-to-End & Offline Verification (against production next start in Chromium):
+      • Verified initial empty state, Dexie initialization, and Service Worker precaching.
+      • Verified Tiptap H2, Bold, Italic, Bullet list formatting, #winter tag, accurate body_markdown serialization (## Quiet
+      reflections\n\n**Warm coffee** and *morning light*\n\n- Write offline\n- Keep local photos), and full restoration after
+      browser reload.
+      • Verified client-side WebP compression (image/webp Blobs, data:image/webp 300px thumbnails, e.g., 716 KB → 64 KB),
+      lightbox Blob viewer, 5-photo cap warning + disabled button, and attachment removal with sort_order re-normalization.
+      • Verified true offline mode (context.setOffline(true)): created a brand-new UUID entry offline, attached a photo offline,
+      performed a hard page.reload() while offline, confirmed title + photo persisted, edited offline (created_at preserved,
+      updated_at and version incremented), navigated between Dashboard and My Journal offline, confirmed Synced badge never
+      renders (count = 0), and deleted an entry with confirmation dialog offline while verifying zero orphaned entries or
+      attachments rows in IndexedDB.
+      • Visually inspected editor and live dashboard screenshots.
+
+
+  Remaining Notes
+
+  • lib/mock-entries.ts is retained solely as an unused reference/test fixture and is no longer imported by any app route or
+  production component.
+  • Cloud synchronization, Auth.js, PostgreSQL/Neon, Cloudinary uploads, and full Serwist PWA configuration remain intentionally
+  deferred to Phases 4–10.

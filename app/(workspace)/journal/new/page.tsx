@@ -1,10 +1,10 @@
 import type { Metadata } from "next";
-import { DraftEditorPreview } from "@/components/journal/DraftEditorPreview";
+import { NewEntryWorkspace } from "@/components/journal/EntryWorkspace";
 
 export const metadata: Metadata = {
   title: "New Entry",
 };
 
 export default function NewEntryPage() {
-  return <DraftEditorPreview />;
+  return <NewEntryWorkspace />;
 }

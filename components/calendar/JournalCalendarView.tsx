@@ -10,14 +10,19 @@ import {
   isSameMonth,
   startOfMonth,
   startOfWeek,
-  subMonths,
 } from "date-fns";
-import { Calendar as CalendarIcon, ChevronLeft, ChevronRight } from "lucide-react";
+import {
+  Calendar as CalendarIcon,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { JournalEntry } from "@/lib/types/journal";
 import { Button } from "@/components/ui/button";
 import { EntryPreviewCard } from "@/components/journal/EntryPreviewCard";
 import { EmptyState } from "@/components/dashboard/EmptyState";
+import { useEntries } from "@/lib/hooks/use-entries";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -26,12 +31,15 @@ interface JournalCalendarViewProps {
 }
 
 export function JournalCalendarView({ entries }: JournalCalendarViewProps) {
-  const [currentMonth, setCurrentMonth] = React.useState(
-    () => new Date(2026, 11, 1) // December 2026 matching mock entries
-  );
-  const [selectedDate, setSelectedDate] = React.useState<string | null>(
-    "2026-12-06"
-  );
+  const hydrated = useHydrated();
+  const [monthOffset, setMonthOffset] = React.useState(0);
+  const [selectedDate, setSelectedDate] = React.useState<string | null>(null);
+
+  const currentMonth = React.useMemo(() => {
+    const base = hydrated ? new Date() : new Date(2026, 0, 1);
+    const firstOfMonth = new Date(base.getFullYear(), base.getMonth(), 1);
+    return addMonths(firstOfMonth, monthOffset);
+  }, [hydrated, monthOffset]);
 
   const entriesByDate = React.useMemo(() => {
     const map = new Map<string, JournalEntry[]>();
@@ -87,7 +95,7 @@ export function JournalCalendarView({ entries }: JournalCalendarViewProps) {
               size="icon-sm"
               aria-label="Previous month"
               onClick={() => {
-                setCurrentMonth((prev) => subMonths(prev, 1));
+                setMonthOffset((prev) => prev - 1);
                 setSelectedDate(null);
               }}
             >
@@ -99,7 +107,7 @@ export function JournalCalendarView({ entries }: JournalCalendarViewProps) {
               size="icon-sm"
               aria-label="Next month"
               onClick={() => {
-                setCurrentMonth((prev) => addMonths(prev, 1));
+                setMonthOffset((prev) => prev + 1);
                 setSelectedDate(null);
               }}
             >
@@ -153,7 +161,10 @@ export function JournalCalendarView({ entries }: JournalCalendarViewProps) {
         </div>
       </section>
 
-      <section aria-labelledby="calendar-entries-heading" className="flex flex-col gap-4">
+      <section
+        aria-labelledby="calendar-entries-heading"
+        className="flex flex-col gap-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2
             id="calendar-entries-heading"
@@ -198,4 +209,22 @@ export function JournalCalendarView({ entries }: JournalCalendarViewProps) {
       </section>
     </div>
   );
+}
+
+export function CalendarWorkspace() {
+  const { entries, isLoading } = useEntries();
+
+  if (isLoading) {
+    return (
+      <div
+        aria-label="Loading calendar"
+        className="flex flex-col gap-6"
+      >
+        <div className="h-10 w-40 rounded-md bg-secondary" />
+        <div className="h-72 w-full rounded-[10px] border border-border bg-surface/70" />
+      </div>
+    );
+  }
+
+  return <JournalCalendarView entries={entries} />;
 }

@@ -165,11 +165,13 @@ export function SettingsView() {
             />
             <div className="flex flex-col gap-1">
               <p className="text-sm font-medium text-foreground">
-                Offline-first local storage
+                Offline-first local storage (Active)
               </p>
               <p className="text-sm leading-relaxed text-text-secondary">
-                IndexedDB local persistence (Dexie.js) and background cloud sync
-                will connect cleanly to this interface in Phases 3 and 6.
+                Entries and compressed photos are saved directly in your
+                browser&apos;s IndexedDB via Dexie.js so you can write, edit,
+                and browse without an internet connection. Cloud synchronization
+                arrives in Phase 6.
               </p>
             </div>
           </div>
