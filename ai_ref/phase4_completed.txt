@@ -1,0 +1,92 @@
+  Phase 4: Authentication & Privacy (T16–T18) is complete and verified.
+
+  Task Status
+
+  • T16 — Google OAuth Login: Completed on top of the existing T15 Auth.js v5 setup (lib/auth/auth.ts, app/api/auth/[...
+  nextauth]/route.tsx, proxy.ts). Added typed JWT/session callbacks (session.user.id, name, email, image), custom /login page
+  with error handling and loading state, session-aware sidebar/mobile drawer/settings/dashboard greeting, logout without clearing
+  local IndexedDB entries, and server-side session enforcement (requireAuthenticatedUser() + /api/auth/me returning 401 when
+  unauthenticated).
+  • T17 — Local PIN / Passphrase Lock: Completed using Web Crypto API (crypto.getRandomValues + crypto.subtle PBKDF2-SHA256 at
+  210,000 iterations) with salt + derived verifier stored in IndexedDB (security table, never in plaintext or
+  localStorage/sessionStorage). Supports 6-digit PIN and passphrase modes, manual lock, configurable inactivity auto-lock + tab-
+  visibility elapsed timeout, lock-on-reload policy, progressive failed-attempt throttling, credential change/disable requiring
+  current credential verification, and full DOM removal of private workspace content while locked.
+  • T18 — Private-by-Default Journal Entries: Completed via Dexie v2 schema migration upgrading all legacy v1 entries to
+  visibility: "private" and timeline_id: null, enforcing private defaults on entry creation/normalization/update, adding
+  VisibilitySelector (Private — Only Me) in the journal editor with an explicit visibility dialog prepared for Phase 9 shared
+  timelines, and preserving private indicators in Dashboard and Journal entry cards.
+
+  Existing Auth.js Files Reused / Updated
+
+  • lib/auth/auth.ts — Preserved Google provider and Auth.js v5 exports; added trustHost: true, session: { strategy: "jwt" },
+  pages: { signIn: "/login", error: "/login" }, and typed jwt/session callbacks populating session.user.id.
+  • app/api/auth/[...nextauth]/route.tsx file:///home/Hafeez/Desktop/work/memora/app/api/auth/[...nextauth]/route.tsx — Preserved
+  untouched.
+  • proxy.ts — Preserved export { auth as proxy } and added a route matcher excluding /_next/static, /_next/image, /favicon.ico,
+  /sw.js, and /images/*.
+  • components/auth/SignIn.tsx — Styled to match the Memora design system and wired to signInWithGoogle("/dashboard").
+
+  Files Created
+
+  • Auth & Session: types/next-auth.d.ts, lib/auth/session.ts, lib/auth/actions.ts, app/api/auth/me/route.ts, app/login/page.tsx,
+  components/auth/UserSessionProvider.tsx, components/auth/GoogleSignInButton.tsx, components/auth/LoginForm.tsx, .env.example
+  • Local Security & Visibility: lib/security/crypto.ts, lib/security/local-lock.ts, lib/security/inactivity.ts,
+  components/security/AppLockProvider.tsx, components/security/LockScreen.tsx, components/security/PinInput.tsx,
+  components/security/LocalLockSettings.tsx, components/security/LockSetupPrompt.tsx, components/security/VisibilitySelector.tsx
+
+  Files Modified
+
+  • lib/db/schema.ts, lib/db/database.ts, lib/db/entry-repository.ts — Upgraded Dexie schema from v1 to v2 (visibility index on
+  entries, security store, meta store, and upgrade migration defaulting all existing entries to visibility: "private" and
+  timeline_id: null).
+  • app/layout.tsx & app/(workspace)/layout.tsx/layout.tsx) — Mounted <UserSessionProvider> globally and <AppLockProvider> around
+  the workspace layout.
+  • components/layout/Sidebar.tsx, components/layout/MobileNavigation.tsx, components/dashboard/DashboardHeader.tsx,
+  components/dashboard/DashboardWorkspace.tsx, components/settings/SettingsView.tsx — Wired live Auth.js session + offline-cached
+  profile display, Sign in / Sign out actions, manual Lock notebook button, LockSetupPrompt, and LocalLockSettings.
+  • components/journal/JournalEditor.tsx — Integrated <VisibilitySelector /> preserving default Private — Only Me visibility.
+  • public/sw.js — Added /login to precached routes and bumped cache version to v3 (keeping /api/* uncached).
+
+  Environment Variables & Google Cloud Console Setup
+
+  • .env.local already contains AUTH_SECRET, AUTH_GOOGLE_ID, and AUTH_GOOGLE_SECRET; documented in .env.example.
+  • In Google Cloud Console → APIs & Services → Credentials → OAuth 2.0 Client IDs, ensure your Web Client ID includes:
+      • Authorized JavaScript origins: http://localhost:3000 (and your production domain).
+      • Authorized redirect URIs: http://localhost:3000/api/auth/callback/google (and https://<your-
+      domain>/api/auth/callback/google).
+
+
+  Verification & Test Results
+
+  • bunx next typegen && bunx tsc --noEmit — Passed (0 errors).
+  • bun run lint — Passed (0 errors, 0 warnings).
+  • bun run build — Passed (all 15 routes + Proxy built cleanly with Cache Components & Partial Prefetching).
+  • Playwright Automated Verification (against production next start, Chromium, 0 page errors):
+      • Auth endpoints & UI: GET /api/auth/providers returned 200 with google provider (callbackUrl: ...
+      /api/auth/callback/google); GET /api/auth/me returned 401 when unauthenticated; clicking Continue with Google on /login
+      initiated a real browser redirect to https://accounts.google.com/o/oauth2/v2/auth with client_id, response_type=code, and
+      redirect_uri; /login?error=AccessDenied displayed the cancellation error message; zero secrets leaked in client HTML.
+      • Dexie v1 → v2 Migration & Privacy: Seeded a legacy v1 IndexedDB entry lacking visibility and timeline_id; confirmed Dexie
+      upgraded cleanly to v2 (attachments, entries, meta, security), migrated the legacy record to visibility: "private" and
+      timeline_id: null, and saved newly created entries with visibility: "private" and timeline_id: null.
+      • Local Lock & Offline Verification: Tested 6-digit PIN mismatch validation, PBKDF2-SHA256 (210,000 iterations) salt +
+      verifier storage, confirmed raw PIN never appears in IndexedDB/localStorage/sessionStorage, confirmed private journal text
+      is completely absent from the DOM while locked, verified progressive throttling on the 4th failed attempt (Unlock disabled
+      with countdown), verified true offline mode (context.setOffline(true)) hard reload re-locking + offline PIN unlock +
+      offline credential change (wrong current PIN rejected, then switched to passphrase) + offline passphrase unlock + lock
+      disable with all local entries preserved.
+      • Visually inspected /login, /settings (Local Lock active), and LockScreen screenshots.
+
+
+  Remaining Security Limitations & Unverified Interactive Step
+
+  • Interactive Google Account Sign-In: Automated testing verified the full OAuth handshake initiation up to
+  https://accounts.google.com/o/oauth2/v2/auth, /api/auth/providers, /api/auth/me 401 enforcement, and /login error handling, but
+  completing an end-to-end Google consent screen login and Google callback token exchange requires an interactive browser sign-in
+  with your real Google account and matching Authorized Redirect URI in Google Cloud Console.
+  • Local Lock Scope: As noted in the Settings UI, the local PIN/passphrase lock is an application-level access-control overlay
+  on the browser, not end-to-end encryption of IndexedDB records at rest. Someone with direct access to browser DevTools or local
+  IndexedDB files can still inspect unencrypted local entries.
+
+

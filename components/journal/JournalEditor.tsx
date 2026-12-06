@@ -6,8 +6,9 @@ import { useRouter } from "next/navigation";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import { ArrowLeft, Calendar, Lock, Plus, X } from "lucide-react";
+import { ArrowLeft, Calendar, Plus, X } from "lucide-react";
 import type {
+  EntryVisibility,
   LocalEntryAttachment,
   LocalJournalEntry,
   SaveStatus,
@@ -41,6 +42,7 @@ import { EntryTitleInput } from "./EntryTitleInput";
 import { ImageUploader } from "./ImageUploader";
 import { SaveIndicator } from "./SaveIndicator";
 import { DeleteEntryDialog } from "./DeleteEntryDialog";
+import { VisibilitySelector } from "@/components/security/VisibilitySelector";
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -50,6 +52,7 @@ interface DraftSnapshot {
   bodyJson: JSONContent;
   bodyMarkdown: string;
   tags: string[];
+  visibility: EntryVisibility;
 }
 
 interface JournalEditorProps {
@@ -94,6 +97,11 @@ export function JournalEditor({
   const entryDate = customEntryDate ?? todayIso;
   const [tags, setTags] = React.useState<string[]>(initialEntry?.tags ?? []);
   const [tagInput, setTagInput] = React.useState<string>("");
+  const [visibility, setVisibility] = React.useState<EntryVisibility>(
+    initialEntry?.visibility === "shared" && initialEntry.timeline_id
+      ? "shared"
+      : "private"
+  );
 
   const [localAttachments, setLocalAttachments] = React.useState<
     LocalEntryAttachment[]
@@ -130,6 +138,10 @@ export function JournalEditor({
     bodyJson: initialEntry?.body_json ?? EMPTY_TIPTAP_DOC,
     bodyMarkdown: initialEntry?.body_markdown ?? "",
     tags: initialEntry?.tags ?? [],
+    visibility:
+      initialEntry?.visibility === "shared" && initialEntry.timeline_id
+        ? "shared"
+        : "private",
   });
 
   const attachmentCountRef = React.useRef<number>(attachments.length);
@@ -202,6 +214,7 @@ export function JournalEditor({
               body_json: snapshot.bodyJson,
               body_markdown: snapshot.bodyMarkdown,
               tags: snapshot.tags,
+              visibility: snapshot.visibility,
             });
           }
 
@@ -554,10 +567,19 @@ export function JournalEditor({
         </Button>
 
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 py-1 text-xs font-medium text-text-secondary">
-            <Lock className="size-3.5 shrink-0" aria-hidden="true" />
-            <span>Private — Only Me</span>
-          </span>
+          <VisibilitySelector
+            visibility={visibility}
+            timelineName={initialEntry?.timeline_name}
+            disabled={isDeleting}
+            onChangeVisibility={(nextVisibility) => {
+              setVisibility(nextVisibility);
+              latestDraftRef.current = {
+                ...latestDraftRef.current,
+                visibility: nextVisibility,
+              };
+              scheduleAutosave();
+            }}
+          />
 
           <SaveIndicator
             status={saveStatus}

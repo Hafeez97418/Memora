@@ -1,9 +1,14 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
+import { AppLockProvider } from "@/components/security/AppLockProvider";
 
 export default function WorkspaceLayout({
   children,
 }: {
   children: React.ReactNode;
 }) {
-  return <DashboardLayout>{children}</DashboardLayout>;
+  return (
+    <AppLockProvider>
+      <DashboardLayout>{children}</DashboardLayout>
+    </AppLockProvider>
+  );
 }

@@ -5,6 +5,7 @@ import { useEntries } from "@/lib/hooks/use-entries";
 import { DashboardHeader } from "@/components/dashboard/DashboardHeader";
 import { RecentEntries } from "@/components/dashboard/RecentEntries";
 import { JournalQuickInfo } from "@/components/dashboard/JournalQuickInfo";
+import { LockSetupPrompt } from "@/components/security/LockSetupPrompt";
 import { Separator } from "@/components/ui/separator";
 
 export function DashboardWorkspace() {
@@ -13,7 +14,9 @@ export function DashboardWorkspace() {
 
   return (
     <div className="flex flex-col gap-10">
-      <DashboardHeader userName="Elena" />
+      <DashboardHeader />
+
+      <LockSetupPrompt />
 
       <Separator />
 

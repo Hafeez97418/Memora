@@ -1,0 +1,433 @@
+# Memora — Phase 4: Authentication & Privacy
+
+Act as a senior full-stack engineer specializing in Next.js App Router, TypeScript, Auth.js, OAuth, Web Crypto API and browser security.
+
+Implement Phase 4 (T16–T18) directly in the existing Memora project.
+
+**Important:** T15 — Auth.js configuration — has already been completed by the project owner. Do not recreate or replace the existing Auth.js configuration. Inspect it first and build on top of it.
+
+Your goal is to implement secure Google login, a local PIN/passphrase lock and private-by-default journal entries without breaking the existing offline-first functionality.
+
+---
+
+## 1. Inspect the Existing Project First
+
+Before coding:
+
+1. Inspect the project structure and `package.json`.
+2. Locate the existing Auth.js configuration.
+3. Identify the existing authentication providers and callbacks.
+4. Inspect the login, registration and user interface routes, if present.
+5. Inspect the existing Dexie database and journal entry schema.
+6. Inspect the dashboard, sidebar, settings and journal editor.
+7. Read `ui_ref.txt` and preserve the established design system.
+8. Identify how the current app handles offline access.
+
+Do not assume the Auth.js configuration is missing.
+
+Do not overwrite working authentication code.
+
+Do not modify the existing database architecture unnecessarily.
+
+---
+
+# 2. T16 — Implement Google OAuth Login
+
+Integrate Google OAuth into the existing Auth.js setup.
+
+### Google Provider
+
+Requirements:
+
+- Add the Google OAuth provider to the existing Auth.js configuration.
+- Use the existing authentication adapter and database strategy if configured.
+- Ensure users can sign in using their Google accounts.
+- Handle successful login and logout.
+- Handle cancelled login and authentication failures.
+- Preserve existing session callbacks and configuration.
+- Retrieve the authenticated user's ID, name, email and profile image.
+- Keep session information correctly typed in TypeScript.
+
+### Authentication UI
+
+Create or update the login page.
+
+Include:
+
+- Memora branding.
+- A short, clear description of the application.
+- A Continue with Google button.
+- Appropriate loading state.
+- Authentication error messages.
+- Responsive layout.
+- A link or explanation for users returning to the application.
+
+Follow the existing Memora editorial design system.
+
+### Session Handling
+
+Implement:
+
+- Session-aware application layout.
+- User profile information in the sidebar.
+- Logout functionality.
+- Appropriate loading and unauthenticated states.
+- Redirect to the dashboard after successful authentication.
+
+Protect authenticated server-side operations using the existing Auth.js session.
+
+Important:
+
+- Never expose OAuth client secrets to browser code.
+- Never hardcode credentials.
+- Do not create fake user sessions.
+- Do not trust client-provided user IDs for authorization.
+- Do not weaken existing Auth.js security settings.
+
+### Environment Variables
+
+Inspect the existing `.env.example` and environment variable conventions.
+
+If Google OAuth credentials are missing, document the required variables using the naming convention already used by the project.
+
+Do not invent credentials or place real secrets in source code.
+
+Document the required Google Cloud Console configuration:
+
+- Create an OAuth 2.0 Client ID.
+- Configure the authorized JavaScript origin.
+- Configure the authorized redirect URI for the existing Auth.js callback route.
+- Add the credentials to the local environment file and deployment environment.
+
+Do not claim Google OAuth is fully verified unless valid credentials have been configured and a real login has been tested.
+
+---
+
+# 3. T17 — Implement Local PIN / Passphrase Lock
+
+Build an application-level local session lock.
+
+This is separate from Google authentication.
+
+Google OAuth verifies the user's account. The local PIN/passphrase protects access to the application on the current device.
+
+### Initial Setup
+
+When an authenticated user first enables the local lock:
+
+1. Allow the user to enable or skip the lock.
+2. Allow them to create a 6-digit PIN or passphrase.
+3. Ask them to confirm it.
+4. Validate the input.
+5. Generate a cryptographically secure random salt using Web Crypto.
+6. Derive a verification hash using Web Crypto PBKDF2 with a unique salt and a suitable iteration count.
+7. Store only the salt and derived verifier in local browser storage.
+8. Never store the original PIN or passphrase.
+
+Use IndexedDB or another suitable local persistence mechanism consistent with the existing architecture.
+
+Do not store the PIN in plaintext, sessionStorage or localStorage.
+
+### Lock Screen
+
+Create a dedicated lock overlay.
+
+It should:
+
+- Display Memora branding.
+- Show a PIN entry interface.
+- Support six-digit PIN input.
+- Support passphrase entry where enabled.
+- Include an Unlock button.
+- Show incorrect PIN/passphrase errors.
+- Prevent accidental access to the journal while locked.
+- Work on desktop and mobile.
+- Follow the existing Memora design system.
+
+### Lock Behavior
+
+Implement:
+
+- Manual lock action.
+- Automatic lock after a configurable period of inactivity.
+- Lock when the user returns to a previously hidden tab after the configured idle timeout.
+- Lock when the browser tab is reloaded if the configured security policy requires re-authentication.
+- Unlock after successful PIN/passphrase verification.
+- Failed-attempt throttling and progressive delays.
+- Safe cleanup of timers and event listeners.
+
+Use appropriate browser visibility and activity events.
+
+Avoid unnecessary locking during normal navigation.
+
+### Settings
+
+Add a local security settings section.
+
+Allow users to:
+
+- Enable or disable the local lock.
+- Change their PIN/passphrase after verifying the current credential.
+- Configure the inactivity timeout.
+- Manually lock the application.
+
+### Important Security Rules
+
+- Use `crypto.getRandomValues()` for salt generation.
+- Use `crypto.subtle` for key derivation and verification.
+- Use a unique salt per device/user lock configuration.
+- Never log PINs, passphrases or derived secrets.
+- Do not expose the verifier in UI state.
+- Do not create a hardcoded universal PIN or bypass.
+- Do not treat the local lock as encryption of IndexedDB data.
+
+**Security limitation:** The local lock is an access-control overlay, not end-to-end encryption. It does not prevent a technically capable person with direct access to browser storage or developer tools from reading unencrypted IndexedDB records.
+
+Do not claim otherwise.
+
+---
+
+# 4. T18 — Make Journal Entries Private by Default
+
+Privacy must be the default behavior throughout Memora.
+
+### Local Data Model
+
+Inspect the existing Dexie journal schema before modifying it.
+
+Ensure every new entry has an explicit visibility field.
+
+Use a clear model such as:
+
+- `visibility: "private"`
+- `timeline_id: null` until a valid timeline assignment exists, if compatible with the existing schema.
+
+If the current architecture uses a different representation, preserve it and implement equivalent behavior.
+
+Do not break existing IndexedDB records.
+
+Add a safe Dexie schema migration if required.
+
+### Entry Creation
+
+Requirements:
+
+- Every newly created entry must default to Private.
+- Private entries must be labelled clearly.
+- Do not automatically share entries.
+- Do not assign entries to shared timelines implicitly.
+- Preserve private visibility when editing an existing entry.
+- Ensure imported or migrated entries receive a safe default.
+
+### Editor UI
+
+Add a visibility selector to the journal editor.
+
+Default state:
+
+<badge color="success">Private — Only Me</badge>
+
+The interface should:
+
+- Show a lock icon.
+- Clearly communicate that the entry is private.
+- Keep the private state selected by default.
+- Avoid accidental visibility changes.
+- Require an explicit user action to change visibility.
+- Display a confirmation before moving an entry into a shared timeline, when that functionality is available.
+
+Since shared timeline functionality belongs to a later phase, do not build collaboration APIs now.
+
+You may implement the private visibility UI and prepare the model for future shared timeline integration.
+
+### Dashboard and Journal Feed
+
+Ensure:
+
+- Private entries display an appropriate privacy indicator.
+- Existing entry cards continue to work.
+- The privacy label does not clutter the interface.
+- No private entry is exposed through an unauthenticated route or unintended public endpoint.
+
+---
+
+# 5. Offline-First Compatibility
+
+Authentication and privacy must not destroy Memora's offline-first behavior.
+
+Requirements:
+
+1. Existing locally stored entries must remain accessible offline after the user has authenticated on that device.
+2. Do not require a fresh Google OAuth request for every local journal operation.
+3. Do not make ordinary Dexie reads and writes dependent on network connectivity.
+4. Do not delete local entries on logout.
+5. Do not clear IndexedDB as part of ordinary sign-out.
+6. Handle expired or unavailable online sessions gracefully.
+7. Keep local lock verification independent of network access.
+8. Make sure a locked application does not render private journal content underneath the overlay in an accessible UI state.
+
+Clearly distinguish:
+
+- Authenticated account session.
+- Local device lock state.
+- Local journal persistence.
+
+Do not falsely represent a local lock as server authentication.
+
+---
+
+# 6. UI Integration
+
+Reuse existing components wherever possible.
+
+Preserve:
+
+- Sidebar and navigation.
+- Dashboard.
+- Journal feed.
+- Tiptap editor.
+- Entry preview cards.
+- Settings page.
+- Existing responsive layouts.
+
+Add only the components needed for this phase.
+
+Suggested components (adapt to the existing architecture):
+
+```text
+components/
+  auth/
+    LoginForm.tsx
+    GoogleSignInButton.tsx
+    UserSessionProvider.tsx
+
+  security/
+    AppLockProvider.tsx
+    LockScreen.tsx
+    PinInput.tsx
+    LocalLockSettings.tsx
+    VisibilitySelector.tsx
+
+lib/
+  security/
+    local-lock.ts
+    inactivity.ts
+    crypto.ts
+
+  auth/
+    session.ts
+```
+
+Do not duplicate existing Auth.js files or providers.
+
+---
+
+# 7. Scope Restrictions
+
+This phase includes Google OAuth, local device locking and default-private entries.
+
+Do NOT implement:
+
+- PostgreSQL database setup, unless already required by the existing Auth.js adapter.
+- Cloud synchronization.
+- Cloudinary uploads.
+- Shared timeline invitations.
+- Contributor and Viewer permissions.
+- End-to-end encryption.
+- Password-based account authentication unless already present.
+
+Do not modify completed Phase 2 or Phase 3 functionality unnecessarily.
+
+---
+
+# 8. Testing and Acceptance Criteria
+
+### Google OAuth
+
+- [ ] Google provider is correctly integrated into existing Auth.js.
+- [ ] Successful Google login creates or retrieves the correct user.
+- [ ] Session contains the correct user information.
+- [ ] Logout works.
+- [ ] Cancelled or failed login displays an appropriate error.
+- [ ] Unauthenticated access to protected server operations is rejected.
+- [ ] OAuth secrets are never exposed to client-side code.
+
+### Local Lock
+
+- [ ] User can enable the local lock.
+- [ ] User can create and confirm a 6-digit PIN.
+- [ ] User can create and confirm a passphrase if supported.
+- [ ] PIN/passphrase verifier is stored securely.
+- [ ] Incorrect PIN is rejected.
+- [ ] Correct PIN unlocks the application.
+- [ ] Manual lock works.
+- [ ] Automatic inactivity lock works.
+- [ ] Changing the PIN requires the existing credential.
+- [ ] Failed attempts are throttled.
+- [ ] Lock works without internet connectivity.
+
+### Default Privacy
+
+- [ ] New entries default to Private.
+- [ ] Existing entries preserve their visibility.
+- [ ] Editing an entry does not accidentally change visibility.
+- [ ] Private status appears correctly in the editor.
+- [ ] Private status appears correctly in entry previews.
+- [ ] Migration of existing records does not make entries public.
+
+### Offline Compatibility
+
+- [ ] Authenticated user can access locally stored entries offline.
+- [ ] Local PIN verification works offline.
+- [ ] Journal reads and writes work offline.
+- [ ] Logout does not delete local entries.
+- [ ] Lock overlay does not expose private content beneath it.
+
+---
+
+# 9. Final Verification
+
+Run:
+
+1. TypeScript checks.
+2. ESLint.
+3. Production build.
+4. Authentication tests.
+5. Local lock tests.
+6. IndexedDB migration tests.
+7. Browser tests for online and offline behavior.
+
+Fix all errors introduced by your implementation.
+
+Do not claim successful Google OAuth testing without real configured credentials.
+
+Do not claim security guarantees that the implementation does not provide.
+
+---
+
+# 10. Completion Report
+
+When finished, report:
+
+- T16 status.
+- T17 status.
+- T18 status.
+- Existing Auth.js files reused or modified.
+- Files created and modified.
+- Environment variables required.
+- Google Cloud Console setup still required, if any.
+- Local lock implementation details.
+- PIN/passphrase storage and verification approach.
+- Dexie migration details.
+- Private-by-default behavior.
+- Offline compatibility test results.
+- TypeScript, lint and build results.
+- Remaining security limitations and incomplete work.
+
+## Definition of Done
+
+A user can sign in with Google, enable a local 6-digit PIN/passphrase lock, automatically lock and unlock the application, and create journal entries that are private by default.
+
+Previously authenticated users must still be able to access and edit their locally stored journal entries offline, subject to the local lock.
+
+Implement the complete phase, not just the authentication screens.

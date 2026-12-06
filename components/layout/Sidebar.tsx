@@ -4,12 +4,15 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   HardDrive,
+  Lock,
+  LogIn,
+  LogOut,
   PanelLeftClose,
   PanelLeftOpen,
   PenLine,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -17,6 +20,8 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { useUserSession } from "@/components/auth/UserSessionProvider";
+import { useAppLock } from "@/components/security/AppLockProvider";
 import { MemoraBrand } from "./MemoraBrand";
 import {
   PRIMARY_NAV_ITEMS,
@@ -29,6 +34,15 @@ import { ThemeToggle } from "./ThemeToggle";
 interface SidebarProps {
   collapsed: boolean;
   onToggleCollapse: () => void;
+}
+
+function getInitials(name?: string | null, email?: string | null): string {
+  const source = name?.trim() || email?.trim() || "M";
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
 }
 
 function SidebarNavLink({
@@ -80,6 +94,18 @@ function SidebarNavLink({
 
 export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const pathname = usePathname();
+  const { user, status, isOnlineAuthenticated, isSigningOut, signOut } =
+    useUserSession();
+  const { summary: lockSummary, lockNow } = useAppLock();
+
+  const displayName = user?.name || user?.email || "Local notebook";
+  const subtitle =
+    status === "authenticated"
+      ? user?.email || "Signed in with Google"
+      : status === "offline_cached"
+        ? "Offline · Local notebook"
+        : "Not signed in";
+  const initials = getInitials(user?.name, user?.email);
 
   return (
     <aside
@@ -211,15 +237,56 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
         </ul>
       </nav>
 
-      {/* Bottom local readiness & user profile */}
+      {/* Bottom local readiness, lock button & user profile */}
       <div className="mt-auto shrink-0">
         {!collapsed && (
-          <div className="mx-4 mb-3 flex items-center gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
-            <HardDrive
-              className="size-3.5 shrink-0 text-status-synced"
-              aria-hidden="true"
-            />
-            <span className="truncate">Offline notebook ready</span>
+          <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
+            <span className="inline-flex min-w-0 items-center gap-2">
+              <HardDrive
+                className="size-3.5 shrink-0 text-status-synced"
+                aria-hidden="true"
+              />
+              <span className="truncate">Offline notebook ready</span>
+            </span>
+
+            {lockSummary.enabled && (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <button
+                      type="button"
+                      onClick={lockNow}
+                      aria-label="Lock notebook now"
+                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
+                    />
+                  }
+                >
+                  <Lock className="size-3.5" aria-hidden="true" />
+                </TooltipTrigger>
+                <TooltipContent side="right">Lock notebook</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        )}
+
+        {collapsed && lockSummary.enabled && (
+          <div className="mb-2 flex justify-center px-3">
+            <Tooltip>
+              <TooltipTrigger
+                render={
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={lockNow}
+                    aria-label="Lock notebook now"
+                  />
+                }
+              >
+                <Lock />
+              </TooltipTrigger>
+              <TooltipContent side="right">Lock notebook</TooltipContent>
+            </Tooltip>
           </div>
         )}
 
@@ -227,14 +294,18 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
 
         <div
           className={cn(
-            "flex items-center gap-2 p-3",
+            "flex items-center gap-1.5 p-3",
             collapsed ? "flex-col justify-center" : "justify-between px-4"
           )}
         >
           <Link
-            href="/settings"
+            href={user ? "/settings" : "/login"}
             aria-label={
-              collapsed ? "Elena Brooks — Open profile and settings" : undefined
+              collapsed
+                ? user
+                  ? `${displayName} — Open account settings`
+                  : "Sign in with Google"
+                : undefined
             }
             className={cn(
               "flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
@@ -242,23 +313,69 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
             )}
           >
             <Avatar className="size-8 shrink-0">
+              {user?.image && (
+                <AvatarImage src={user.image} alt={displayName} />
+              )}
               <AvatarFallback className="bg-accent text-xs font-medium text-accent-foreground">
-                EB
+                {initials}
               </AvatarFallback>
             </Avatar>
             {!collapsed && (
               <div className="flex min-w-0 flex-col">
                 <span className="truncate text-sm font-medium leading-tight text-foreground">
-                  Elena Brooks
+                  {displayName}
                 </span>
                 <span className="truncate text-xs leading-tight text-text-muted">
-                  Private notebook
+                  {subtitle}
                 </span>
               </div>
             )}
           </Link>
 
-          <ThemeToggle compact />
+          <div className={cn("flex items-center", collapsed && "flex-col")}>
+            {isOnlineAuthenticated ? (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon-sm"
+                      disabled={isSigningOut}
+                      onClick={() => void signOut()}
+                      aria-label="Sign out"
+                      className="text-text-muted hover:text-foreground"
+                    />
+                  }
+                >
+                  <LogOut />
+                </TooltipTrigger>
+                <TooltipContent side="right">Sign out</TooltipContent>
+              </Tooltip>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Button
+                      render={<Link href="/login" />}
+                      nativeButton={false}
+                      variant="ghost"
+                      size="icon-sm"
+                      aria-label="Sign in with Google"
+                      className="text-text-muted hover:text-foreground"
+                    />
+                  }
+                >
+                  <LogIn />
+                </TooltipTrigger>
+                <TooltipContent side="right">
+                  Sign in with Google
+                </TooltipContent>
+              </Tooltip>
+            )}
+
+            <ThemeToggle compact />
+          </div>
         </div>
       </div>
     </aside>

@@ -5,6 +5,7 @@ import { format } from "date-fns";
 import { PenLine } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { useUserSession } from "@/components/auth/UserSessionProvider";
 
 function getGreetingForHour(hour: number): string {
   if (hour < 12) return "Good morning";
@@ -12,17 +13,14 @@ function getGreetingForHour(hour: number): string {
   return "Good evening";
 }
 
-interface DashboardHeaderProps {
-  userName?: string;
-}
-
-export function DashboardHeader({ userName = "Elena" }: DashboardHeaderProps) {
+export function DashboardHeader() {
   const hydrated = useHydrated();
+  const { user } = useUserSession();
   const now = hydrated ? new Date() : null;
 
-  const greeting = now
-    ? `${getGreetingForHour(now.getHours())}, ${userName}`
-    : `Welcome back, ${userName}`;
+  const firstName = user?.name?.trim().split(/\s+/)[0] || null;
+  const greetingBase = now ? getGreetingForHour(now.getHours()) : "Welcome back";
+  const greeting = firstName ? `${greetingBase}, ${firstName}` : greetingBase;
   const formattedDate = now ? format(now, "EEEE, MMMM d, yyyy") : "\u00A0";
 
   return (

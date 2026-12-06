@@ -3,9 +3,17 @@
 import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { HardDrive, Menu, PenLine, Search } from "lucide-react";
+import {
+  HardDrive,
+  Lock,
+  LogIn,
+  LogOut,
+  Menu,
+  PenLine,
+  Search,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import {
@@ -16,6 +24,8 @@ import {
   SheetTitle,
   SheetTrigger,
 } from "@/components/ui/sheet";
+import { useUserSession } from "@/components/auth/UserSessionProvider";
+import { useAppLock } from "@/components/security/AppLockProvider";
 import { MemoraBrand } from "./MemoraBrand";
 import {
   PRIMARY_NAV_ITEMS,
@@ -24,8 +34,21 @@ import {
 } from "./nav-items";
 import { ThemeToggle } from "./ThemeToggle";
 
+function getInitials(name?: string | null, email?: string | null): string {
+  const source = name?.trim() || email?.trim() || "M";
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
+
 export function MobileNavigation() {
   const pathname = usePathname();
+  const { user, status, isOnlineAuthenticated, isSigningOut, signOut } =
+    useUserSession();
+  const { summary: lockSummary, lockNow } = useAppLock();
+
   const [openedAtPathname, setOpenedAtPathname] = React.useState<string | null>(
     null
   );
@@ -34,6 +57,15 @@ export function MobileNavigation() {
   const setOpen = (nextOpen: boolean) => {
     setOpenedAtPathname(nextOpen ? pathname : null);
   };
+
+  const displayName = user?.name || user?.email || "Local notebook";
+  const subtitle =
+    status === "authenticated"
+      ? user?.email || "Signed in with Google"
+      : status === "offline_cached"
+        ? "Offline · Local notebook"
+        : "Sign in with Google";
+  const initials = getInitials(user?.name, user?.email);
 
   return (
     <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-surface/95 px-3 backdrop-blur-xs sm:px-5 lg:hidden">
@@ -157,36 +189,82 @@ export function MobileNavigation() {
             </nav>
 
             <div className="mt-auto shrink-0">
-              <div className="mx-4 mb-3 flex items-center gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
-                <HardDrive
-                  className="size-3.5 shrink-0 text-status-synced"
-                  aria-hidden="true"
-                />
-                <span className="truncate">Offline notebook ready</span>
+              <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
+                <span className="inline-flex min-w-0 items-center gap-2">
+                  <HardDrive
+                    className="size-3.5 shrink-0 text-status-synced"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">Offline notebook ready</span>
+                </span>
+
+                {lockSummary.enabled && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOpen(false);
+                      lockNow();
+                    }}
+                    aria-label="Lock notebook now"
+                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-foreground"
+                  >
+                    <Lock className="size-4" aria-hidden="true" />
+                  </button>
+                )}
               </div>
 
               <Separator />
 
-              <div className="flex items-center justify-between gap-2 px-4 py-3">
+              <div className="flex items-center justify-between gap-1.5 px-4 py-3">
                 <Link
-                  href="/settings"
+                  href={user ? "/settings" : "/login"}
                   onClick={() => setOpen(false)}
                   className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 rounded-lg p-1.5 transition-colors hover:bg-surface-hover focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
                 >
                   <Avatar className="size-8 shrink-0">
+                    {user?.image && (
+                      <AvatarImage src={user.image} alt={displayName} />
+                    )}
                     <AvatarFallback className="bg-accent text-xs font-medium text-accent-foreground">
-                      EB
+                      {initials}
                     </AvatarFallback>
                   </Avatar>
                   <div className="flex min-w-0 flex-col">
                     <span className="truncate text-sm font-medium leading-tight text-foreground">
-                      Elena Brooks
+                      {displayName}
                     </span>
                     <span className="truncate text-xs leading-tight text-text-muted">
-                      Private notebook
+                      {subtitle}
                     </span>
                   </div>
                 </Link>
+
+                {isOnlineAuthenticated ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    disabled={isSigningOut}
+                    onClick={() => {
+                      setOpen(false);
+                      void signOut();
+                    }}
+                    aria-label="Sign out"
+                  >
+                    <LogOut />
+                  </Button>
+                ) : (
+                  <Button
+                    render={<Link href="/login" onClick={() => setOpen(false)} />}
+                    nativeButton={false}
+                    variant="ghost"
+                    size="icon"
+                    aria-label="Sign in with Google"
+                  >
+                    <LogIn />
+                  </Button>
+                )}
+
                 <ThemeToggle compact />
               </div>
             </div>
@@ -197,6 +275,18 @@ export function MobileNavigation() {
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
+        {lockSummary.enabled && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            onClick={lockNow}
+            aria-label="Lock notebook now"
+          >
+            <Lock />
+          </Button>
+        )}
+
         <Button
           render={<Link href="/search" />}
           nativeButton={false}

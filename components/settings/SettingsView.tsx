@@ -1,17 +1,35 @@
 "use client";
 
-import { HardDrive, Lock, Moon, Sun } from "lucide-react";
+import Link from "next/link";
+import { HardDrive, Lock, LogIn, LogOut, Moon, Sun } from "lucide-react";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { useUserSession } from "@/components/auth/UserSessionProvider";
+import { LocalLockSettings } from "@/components/security/LocalLockSettings";
+
+function getInitials(name?: string | null, email?: string | null): string {
+  const source = name?.trim() || email?.trim() || "M";
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length >= 2) {
+    return `${parts[0][0]}${parts[1][0]}`.toUpperCase();
+  }
+  return source.slice(0, 2).toUpperCase();
+}
 
 export function SettingsView() {
   const { resolvedTheme, setTheme } = useTheme();
   const hydrated = useHydrated();
+  const { user, status, isOnlineAuthenticated, isSigningOut, signOut } =
+    useUserSession();
 
   const currentTheme = hydrated ? resolvedTheme : "light";
+  const displayName = user?.name || user?.email || "Local notebook";
+  const initials = getInitials(user?.name, user?.email);
 
   return (
     <div className="flex flex-col gap-9">
@@ -20,38 +38,91 @@ export function SettingsView() {
           Settings
         </h1>
         <p className="text-[15px] leading-relaxed text-text-secondary">
-          Manage your notebook appearance, privacy defaults, and local storage
-          preferences.
+          Manage your account session, local device lock, appearance, and
+          privacy defaults.
         </p>
       </header>
 
-      {/* Profile section */}
+      {/* Account & Session section */}
       <section
         aria-labelledby="profile-settings-heading"
         className="flex flex-col gap-4"
       >
-        <h2
-          id="profile-settings-heading"
-          className="font-serif text-[22px] font-medium text-foreground"
-        >
-          Profile
-        </h2>
-        <div className="flex items-center gap-4 rounded-[10px] border border-border bg-surface p-5">
-          <Avatar className="size-12 shrink-0">
-            <AvatarFallback className="bg-accent text-base font-medium text-accent-foreground">
-              EB
-            </AvatarFallback>
-          </Avatar>
-          <div className="flex min-w-0 flex-col gap-0.5">
-            <p className="text-base font-semibold text-foreground">
-              Elena Brooks
-            </p>
-            <p className="text-sm text-text-secondary">
-              Local workspace profile &middot; Account sync arrives in Phase 4
-            </p>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2
+            id="profile-settings-heading"
+            className="font-serif text-[22px] font-medium text-foreground"
+          >
+            Account
+          </h2>
+          <Badge variant={isOnlineAuthenticated ? "accent" : "secondary"}>
+            {status === "authenticated"
+              ? "Signed in with Google"
+              : status === "offline_cached"
+                ? "Offline · Cached profile"
+                : status === "loading"
+                  ? "Checking session…"
+                  : "Not signed in"}
+          </Badge>
+        </div>
+
+        <div className="flex flex-col gap-4 rounded-[10px] border border-border bg-surface p-5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="flex min-w-0 items-center gap-4">
+              <Avatar className="size-12 shrink-0">
+                {user?.image && (
+                  <AvatarImage src={user.image} alt={displayName} />
+                )}
+                <AvatarFallback className="bg-accent text-base font-medium text-accent-foreground">
+                  {initials}
+                </AvatarFallback>
+              </Avatar>
+
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <p className="truncate text-base font-semibold text-foreground">
+                  {displayName}
+                </p>
+                <p className="truncate text-sm text-text-secondary">
+                  {status === "authenticated"
+                    ? user?.email || "Authenticated Google account"
+                    : status === "offline_cached"
+                      ? `${user?.email ? `${user.email} · ` : ""}Session will re-verify when online`
+                      : "Sign in with Google to link your account. Your local journal works offline either way."}
+                </p>
+              </div>
+            </div>
+
+            {isOnlineAuthenticated ? (
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isSigningOut}
+                onClick={() => void signOut()}
+              >
+                <LogOut data-icon="inline-start" />
+                <span>{isSigningOut ? "Signing out…" : "Sign out"}</span>
+              </Button>
+            ) : (
+              <Button render={<Link href="/login" />} nativeButton={false}>
+                <LogIn data-icon="inline-start" />
+                <span>Sign in with Google</span>
+              </Button>
+            )}
           </div>
+
+          <Separator />
+
+          <p className="text-xs leading-relaxed text-text-muted">
+            Signing out ends your server session without deleting entries or
+            photos already saved locally in this browser.
+          </p>
         </div>
       </section>
+
+      <Separator />
+
+      {/* Local PIN / Passphrase Lock section (T17) */}
+      <LocalLockSettings />
 
       <Separator />
 
@@ -144,7 +215,7 @@ export function SettingsView() {
         <div className="flex flex-col divide-y divide-border rounded-[10px] border border-border bg-surface">
           <div className="flex items-start gap-3.5 p-5">
             <Lock
-              className="mt-0.5 size-4 shrink-0 text-primary"
+              className="mt-0.5 size-4 shrink-0 text-status-synced"
               aria-hidden="true"
             />
             <div className="flex flex-col gap-1">
@@ -152,8 +223,9 @@ export function SettingsView() {
                 Default entry visibility: Private — Only Me
               </p>
               <p className="text-sm leading-relaxed text-text-secondary">
-                Every newly created entry starts private. Local PIN/passphrase
-                lock and authentication controls will be enabled in Phase 4.
+                Every newly created entry starts private and stays private when
+                edited. Entries are never shared unless you explicitly choose to
+                assign them to a shared timeline.
               </p>
             </div>
           </div>
@@ -170,7 +242,7 @@ export function SettingsView() {
               <p className="text-sm leading-relaxed text-text-secondary">
                 Entries and compressed photos are saved directly in your
                 browser&apos;s IndexedDB via Dexie.js so you can write, edit,
-                and browse without an internet connection. Cloud synchronization
+                and unlock without an internet connection. Cloud synchronization
                 arrives in Phase 6.
               </p>
             </div>

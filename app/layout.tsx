@@ -4,6 +4,7 @@ import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { OfflineShellRegistrar } from "@/components/providers/OfflineShellRegistrar";
+import { UserSessionProvider } from "@/components/auth/UserSessionProvider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 const inter = Inter({
@@ -48,8 +49,10 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           enableSystem={false}
           disableTransitionOnChange
         >
-          <OfflineShellRegistrar />
-          <TooltipProvider delay={200}>{children}</TooltipProvider>
+          <UserSessionProvider>
+            <OfflineShellRegistrar />
+            <TooltipProvider delay={200}>{children}</TooltipProvider>
+          </UserSessionProvider>
         </ThemeProvider>
       </body>
     </html>

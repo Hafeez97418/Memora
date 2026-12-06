@@ -1,6 +1,6 @@
-const STATIC_CACHE = "memora-static-v2";
-const PAGE_CACHE = "memora-pages-v2";
-const RSC_CACHE = "memora-rsc-v2";
+const STATIC_CACHE = "memora-static-v3";
+const PAGE_CACHE = "memora-pages-v3";
+const RSC_CACHE = "memora-rsc-v3";
 
 const PRECACHE_ROUTES = [
   "/dashboard",
@@ -11,6 +11,7 @@ const PRECACHE_ROUTES = [
   "/search",
   "/shared",
   "/settings",
+  "/login",
 ];
 
 function extractStaticAssetUrls(html) {

@@ -24,7 +24,7 @@ Phase 3: Offline Journal - done
 # phase three completed
 
 Phase 4: Authentication & Privacy
-- T15. Configure Auth.js.
+- T15. Configure Auth.js. - done by me
 - T16. Implement Google OAuth login.
 - T17. Add local PIN/passphrase lock.
 - T18. Make entries private by default.

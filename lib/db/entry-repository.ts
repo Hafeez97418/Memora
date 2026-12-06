@@ -34,9 +34,30 @@ export interface UpdateEntryInput {
   entry_date?: string;
   tags?: string[];
   visibility?: EntryVisibility;
+  timeline_id?: string | null;
+  timeline_name?: string | null;
   location_name?: string | null;
   latitude?: number | null;
   longitude?: number | null;
+}
+
+/**
+ * Guarantees every entry record (new, migrated, or imported) has an explicit
+ * safe default of `visibility: "private"` and `timeline_id: null`.
+ */
+export function normalizeLocalEntry(
+  entry: LocalJournalEntry
+): LocalJournalEntry {
+  const visibility: EntryVisibility =
+    entry.visibility === "shared" && entry.timeline_id ? "shared" : "private";
+
+  return {
+    ...entry,
+    visibility,
+    timeline_id: visibility === "shared" ? (entry.timeline_id ?? null) : null,
+    timeline_name:
+      visibility === "shared" ? (entry.timeline_name ?? null) : null,
+  };
 }
 
 export function getTodayIsoDate(): string {
@@ -108,7 +129,7 @@ export async function createEntry(
       ? input.body_markdown
       : tiptapJsonToMarkdown(bodyJson);
 
-  const record: LocalJournalEntry = {
+  const record: LocalJournalEntry = normalizeLocalEntry({
     id: input.id ?? generateClientUuid(),
     title: input.title ?? "",
     body_markdown: bodyMarkdown,
@@ -123,10 +144,11 @@ export async function createEntry(
     deleted_at: null,
     sync_state: "saved_locally",
     tags: input.tags ?? [],
-    visibility: input.visibility ?? "private",
+    // Always default new entries to private with no shared timeline assignment
+    visibility: "private",
     timeline_id: null,
     timeline_name: null,
-  };
+  });
 
   await db.entries.put(record);
   return record;
@@ -175,14 +197,31 @@ export async function updateEntry(
           ? tiptapJsonToMarkdown(nextBodyJson)
           : existing.body_markdown;
 
-    const updated: LocalJournalEntry = {
-      ...existing,
+    const normalizedExisting = normalizeLocalEntry(existing);
+    const nextVisibility = patch.visibility ?? normalizedExisting.visibility;
+    const nextTimelineId =
+      nextVisibility === "private"
+        ? null
+        : patch.timeline_id !== undefined
+          ? patch.timeline_id
+          : (normalizedExisting.timeline_id ?? null);
+    const nextTimelineName =
+      nextVisibility === "private"
+        ? null
+        : patch.timeline_name !== undefined
+          ? patch.timeline_name
+          : (normalizedExisting.timeline_name ?? null);
+
+    const updated: LocalJournalEntry = normalizeLocalEntry({
+      ...normalizedExisting,
       title: patch.title !== undefined ? patch.title : existing.title,
       body_json: nextBodyJson,
       body_markdown: nextBodyMarkdown,
       entry_date: patch.entry_date ?? existing.entry_date,
       tags: patch.tags !== undefined ? patch.tags : existing.tags,
-      visibility: patch.visibility ?? existing.visibility ?? "private",
+      visibility: nextVisibility,
+      timeline_id: nextTimelineId,
+      timeline_name: nextTimelineName,
       location_name:
         patch.location_name !== undefined
           ? patch.location_name
@@ -196,7 +235,7 @@ export async function updateEntry(
       updated_at: new Date().toISOString(),
       version: existing.version + 1,
       sync_state: "saved_locally",
-    };
+    });
 
     await db.entries.put(updated);
     return updated;
