@@ -1,14 +1,22 @@
 import { NextResponse } from "next/server";
 import {
-  requireAuthenticatedUser,
-  UnauthenticatedError,
-} from "@/lib/auth/session";
+  apiErrorResponse,
+  requireAuthenticatedAccount,
+} from "@/lib/auth/authorization";
 
 export async function GET() {
   try {
-    const user = await requireAuthenticatedUser();
+    const account = await requireAuthenticatedAccount();
     return NextResponse.json(
-      { user },
+      {
+        user: {
+          id: account.id,
+          name: account.displayName,
+          email: account.email,
+          image: account.avatarUrl,
+        },
+        personalTimelineId: account.personalTimelineId,
+      },
       {
         status: 200,
         headers: {
@@ -17,16 +25,6 @@ export async function GET() {
       }
     );
   } catch (error) {
-    if (error instanceof UnauthenticatedError) {
-      return NextResponse.json(
-        { error: "Authentication required." },
-        { status: 401, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
-    return NextResponse.json(
-      { error: "Unable to verify session." },
-      { status: 500, headers: { "Cache-Control": "no-store" } }
-    );
+    return apiErrorResponse(error);
   }
 }

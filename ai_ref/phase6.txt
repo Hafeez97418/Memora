@@ -1,0 +1,724 @@
+# Memora — Phase 6: Cloud Synchronization (T24–T30)
+
+Act as a senior full-stack engineer specializing in offline-first systems, Next.js App Router, TypeScript, Dexie.js, IndexedDB, Neon PostgreSQL, Drizzle ORM, and distributed synchronization.
+
+Your task is to **implement Phase 6 (T24–T30) directly in the existing Memora repository**.
+
+Do not merely provide instructions or sample code. Inspect the project, implement the complete synchronization system, run it, and verify its behavior.
+
+## 1. Core architectural principle
+
+Memora is an offline-first journaling application.
+
+The architecture must follow this rule:
+
+**Dexie/IndexedDB is the primary local read/write authority. Neon PostgreSQL is the cloud synchronization destination.**
+
+The user must be able to:
+
+- Create journal entries offline.
+- Edit existing entries offline.
+- Delete entries offline.
+- Attach photos offline.
+- Continue using the application without waiting for network requests.
+- Automatically synchronize pending changes when connectivity returns.
+- Access synchronized entries across authenticated devices.
+- Recover from temporary network failures.
+- Detect and resolve synchronization conflicts without silently losing data.
+
+Never make ordinary journal editing dependent on a successful API request.
+
+---
+
+# 2. Inspect the existing project first
+
+Before implementation, inspect:
+
+1. Existing Dexie database configuration and schema.
+2. Entry and attachment TypeScript interfaces.
+3. Existing local CRUD repository functions.
+4. Existing autosave implementation.
+5. Existing `sync_state` field and its possible values.
+6. Existing Auth.js configuration and session handling.
+7. Existing Drizzle schema and Neon connection.
+8. Existing timeline access-control implementation.
+9. Existing Zod validation schemas.
+10. Existing journal and dashboard sync-status components.
+11. Existing route handlers and API conventions.
+12. Existing tests and browser testing setup.
+
+Do not assume that the local Dexie schema and PostgreSQL schema are identical.
+
+Identify the exact mapping between local records and cloud records before implementing synchronization.
+
+### Important constraints
+
+- Preserve completed Phases 2–5.
+- Do not recreate Auth.js.
+- Do not replace Dexie with server-side database reads.
+- Do not rewrite the existing editor.
+- Do not remove local-first autosave.
+- Do not introduce duplicate database connections.
+- Do not expose database credentials to client code.
+- Do not implement Cloudinary uploads in this phase.
+- Do not break existing privacy defaults or timeline permissions.
+
+Before making changes, report the existing architecture and planned synchronization design.
+
+---
+
+# 3. T24 — Build the local mutation queue
+
+Create a reliable local mutation queue using Dexie.
+
+The queue records changes that must be synchronized with the server.
+
+### Mutation schema
+
+Create a dedicated Dexie table, adapting to the existing schema:
+
+`sync_mutations`
+
+Suggested fields:
+
+- `id` — stable UUID.
+- `entity_type` — entry, attachment, tag, or other supported entity.
+- `entity_id` — stable record UUID.
+- `operation` — create, update, delete.
+- `payload` — serializable mutation data.
+- `base_version` — cloud version the mutation was based on, nullable for new records.
+- `created_at`.
+- `updated_at`.
+- `attempt_count`.
+- `last_attempt_at`.
+- `next_retry_at`.
+- `status` — pending, processing, failed, conflict.
+- `last_error` — nullable.
+
+Use appropriate indexes for retrieving pending mutations efficiently.
+
+### Queue behavior
+
+1. Every local create, update, or delete must produce a corresponding mutation.
+2. Local writes and mutation creation must happen in the same Dexie transaction.
+3. The UI must not wait for cloud synchronization.
+4. Multiple rapid edits to the same entity should be coalesced when safe.
+5. Deletes must be represented as tombstones rather than silently disappearing before synchronization.
+6. Preserve stable IDs between local and cloud records.
+7. Never enqueue the same logical operation repeatedly because of a retry.
+8. Prevent an incoming cloud update from being mistaken for a new local user mutation.
+
+### Transactional requirement
+
+The local entry update and corresponding queue mutation must be atomic.
+
+For example, if a journal entry update succeeds but mutation insertion fails, the database must roll back both operations.
+
+### Mutation lifecycle
+
+Implement clear transitions:
+
+- Pending → Processing
+- Processing → Synced (remove or archive after acknowledged success)
+- Processing → Pending (retryable failure)
+- Processing → Conflict (version conflict)
+- Pending → Cancelled (only when safe to cancel)
+
+Ensure stale processing records can recover after a browser crash or interrupted session.
+
+---
+
+# 4. T25 — Detect online and visibility changes
+
+Implement a synchronization coordinator that responds to browser lifecycle and connectivity events.
+
+### Online/offline detection
+
+Use browser online/offline events.
+
+Requirements:
+
+- Detect transitions to online.
+- Detect transitions to offline.
+- Update the application sync status.
+- Start synchronization when connectivity returns.
+- Do not assume that `navigator.onLine` guarantees the server is reachable.
+- Handle actual network failures gracefully.
+
+### Visibility detection
+
+Listen for `visibilitychange`.
+
+When the application becomes visible:
+
+1. Check for pending mutations.
+2. Check whether a sync operation is already active.
+3. Check whether the last sync is stale.
+4. Trigger synchronization when appropriate.
+
+### Additional triggers
+
+Consider synchronization on:
+
+- Initial authenticated application startup.
+- Successful login.
+- Browser returning online.
+- Tab becoming visible.
+- Explicit user retry.
+- A suitable periodic foreground check, if useful.
+
+Do not run aggressive background polling.
+
+### Offline behavior
+
+When offline:
+
+- Keep all local CRUD functionality available.
+- Keep local save indicators working.
+- Display an offline status.
+- Do not repeatedly send failing network requests.
+- Preserve the mutation queue.
+
+---
+
+# 5. T26 — Implement the sync push API
+
+Implement:
+
+`POST /api/v1/sync/push`
+
+Purpose: Send pending local mutations to PostgreSQL.
+
+### Authentication and authorization
+
+- Require an authenticated Auth.js session.
+- Derive the user ID from the server-side session.
+- Never trust a user ID supplied by the browser.
+- Verify timeline membership and permissions for every mutation.
+- Enforce the Phase 5 authorization rules.
+- Reject unauthorized operations.
+
+### Request structure
+
+Design a validated request format containing:
+
+- A batch of mutations.
+- Stable mutation IDs.
+- Entity types.
+- Entity IDs.
+- Operations.
+- Payloads.
+- Base versions.
+- Relevant timestamps.
+
+Use Zod validation for the entire request.
+
+Set reasonable batch-size limits.
+
+Reject malformed, oversized, or unsupported mutations.
+
+### Server processing
+
+For each mutation:
+
+1. Validate the payload.
+2. Verify the authenticated user.
+3. Verify timeline access.
+4. Verify the user's role.
+5. Check whether the mutation has already been processed.
+6. Compare the supplied base version with the current cloud version.
+7. Apply the mutation transactionally if valid.
+8. Increment the entity version when appropriate.
+9. Update timestamps.
+10. Record the result for the client.
+
+### Idempotency
+
+A mutation may be delivered more than once because network requests can fail after the server has committed a transaction.
+
+Implement idempotent processing using the stable mutation ID.
+
+If a mutation has already been applied, return its previous result instead of applying it again.
+
+Use a server-side mutation receipt or equivalent persistence mechanism. Do not rely only on an in-memory cache.
+
+### Response structure
+
+Return a structured result for each mutation, for example:
+
+- `applied`
+- `already_applied`
+- `conflict`
+- `rejected`
+
+Include:
+
+- Mutation ID.
+- Entity ID.
+- Current server version where applicable.
+- Updated timestamps where applicable.
+- Structured error information.
+
+Do not treat a partially successful batch as entirely successful.
+
+---
+
+# 6. T27 — Implement the sync pull API
+
+Implement:
+
+`GET /api/v1/sync/pull`
+
+Purpose: Retrieve cloud changes that the local device has not yet received.
+
+### Pull requirements
+
+The API should support:
+
+- Timeline selection.
+- Cursor-based pagination.
+- Last synchronization cursor.
+- Incremental change retrieval.
+- Tombstones for deleted records.
+- Stable ordering.
+- Authenticated access.
+
+Do not use only timestamps as a synchronization cursor if that can cause missed updates when multiple records share the same timestamp.
+
+Prefer a robust cursor strategy such as a monotonically increasing change sequence or another database-backed ordering mechanism.
+
+### Data returned
+
+Return the changes required to update local state:
+
+- Entries.
+- Relevant entry metadata.
+- Attachment metadata.
+- Tags and relationships where supported.
+- Deletion tombstones.
+- Entity versions.
+- Updated timestamps.
+- Next cursor.
+
+Do not return local-only image Blobs.
+
+### Privacy
+
+- Only return timelines the authenticated user is authorized to access.
+- Respect personal timeline privacy.
+- Respect viewer, contributor, and owner permissions.
+- Never leak data from another user's personal timeline.
+- Apply membership checks to every requested timeline.
+
+### Pagination
+
+Implement safe pagination with:
+
+- A reasonable page-size limit.
+- Stable cursor handling.
+- No duplicate or missing records across consecutive pages.
+- A clear indication of whether more data is available.
+
+---
+
+# 7. T28 — Add version-based conflict resolution
+
+This is a critical part of the synchronization architecture.
+
+Use optimistic concurrency control.
+
+Each cloud-synchronized entity must have a version number.
+
+### Version rules
+
+- New records begin at version 1.
+- Each accepted cloud update increments the version.
+- Deletes also increment the version and create tombstones.
+- Clients retain the cloud version on which their local changes were based.
+- The server compares `base_version` against the current cloud version.
+
+### Conflict detection
+
+A conflict occurs when:
+
+`base_version !== current_server_version`
+
+Do not silently overwrite the newer server record.
+
+### Conflict handling
+
+Implement a safe conflict strategy.
+
+For journal entries:
+
+1. Preserve the current local version.
+2. Preserve the current cloud version.
+3. Store both versions in a conflict record.
+4. Mark the mutation as conflicted.
+5. Present the user with a conflict-resolution interface or a clear recoverable conflict state.
+6. Allow the user to compare the two versions.
+7. Allow the user to choose which version to keep or create a merged version.
+8. Submit the chosen resolution as a new mutation based on the latest cloud version.
+
+Never silently discard journal text.
+
+### Important cases
+
+Handle:
+
+- Two devices editing the same entry.
+- A local edit while another device updates the entry.
+- A local delete while another device edits the entry.
+- A cloud tombstone arriving while local unsynchronized changes exist.
+- Repeated synchronization after a conflict.
+- Conflict-resolution retries.
+
+Avoid automatic last-write-wins for journal body content.
+
+You may automatically merge non-conflicting metadata only where the behavior is safe and documented.
+
+---
+
+# 8. T29 — Add sync status indicators and retry handling
+
+Integrate synchronization with the existing Memora UI.
+
+Reuse existing components such as:
+
+- `SyncStatus`
+- `EntryPreviewCard`
+- Dashboard status areas.
+- Journal editor save indicators.
+
+Do not redesign the application.
+
+### Required states
+
+Implement clear states:
+
+- Offline
+- Saved locally
+- Pending sync
+- Syncing
+- Synced
+- Sync failed
+- Conflict detected
+
+Distinguish local saving from cloud synchronization.
+
+For example:
+
+- `Saved locally` means the Dexie transaction completed.
+- `Pending sync` means a mutation is waiting in the queue.
+- `Syncing` means a request is in progress.
+- `Synced` means the server acknowledged the mutation.
+- `Conflict detected` means automatic application was rejected due to a version mismatch.
+
+Never show `Synced` before the server confirms the operation.
+
+### Retry strategy
+
+Implement exponential backoff with jitter.
+
+Requirements:
+
+- Retry temporary network failures.
+- Retry server errors where appropriate.
+- Respect `Retry-After` when returned.
+- Do not endlessly retry validation or authorization failures.
+- Preserve failed mutations for inspection and recovery.
+- Provide a manual Retry action.
+- Avoid duplicate simultaneous retries.
+- Reset retry state after a successful synchronization.
+
+Use a reasonable retry limit and document how users can recover mutations that exceed it.
+
+### Error handling
+
+Provide useful error messages without exposing:
+
+- Database credentials.
+- Internal stack traces.
+- Sensitive journal content.
+- Session tokens.
+
+---
+
+# 9. T30 — Prevent multi-tab sync conflicts using Web Locks
+
+Implement cross-tab synchronization coordination using the Web Locks API.
+
+Requirements:
+
+1. Use `navigator.locks.request()` with a stable application-wide lock name.
+2. Ensure only one tab performs a synchronization cycle at a time.
+3. Check whether another tab already holds the lock.
+4. Let the other tabs continue normal local editing.
+5. Do not block the editor or local Dexie transactions while a sync lock is held.
+6. Re-check the pending mutation queue after obtaining the lock.
+7. Release the lock automatically when synchronization finishes.
+8. Handle browsers where Web Locks are unavailable with a safe fallback.
+
+The fallback must not falsely claim guaranteed cross-tab exclusion.
+
+Use an appropriate fallback strategy such as a carefully implemented IndexedDB lease with expiration and ownership checks, or disable competing background sync attempts while preserving manual local functionality.
+
+Also consider:
+
+- Tab closing during synchronization.
+- Network failure while a lock is held.
+- Stale processing mutations.
+- Multiple tabs becoming visible simultaneously.
+- Two tabs editing the same entry.
+
+Do not confuse cross-tab synchronization locking with conflict resolution. Both are required.
+
+---
+
+# 10. Synchronization engine architecture
+
+Create a centralized synchronization service instead of scattering API requests across React components.
+
+Suggested structure (adapt to the existing repository):
+
+```text
+lib/
+  sync/
+    sync-engine.ts
+    sync-coordinator.ts
+    mutation-queue.ts
+    push-mutations.ts
+    pull-changes.ts
+    conflict-resolver.ts
+    retry-policy.ts
+    sync-lock.ts
+    sync-types.ts
+
+  db/
+    schema.ts
+    database.ts
+    repositories/
+      entry-repository.ts
+      attachment-repository.ts
+      mutation-repository.ts
+      conflict-repository.ts
+
+app/
+  api/
+    v1/
+      sync/
+        push/
+          route.ts
+        pull/
+          route.ts
+```
+
+Create or extend Dexie tables for:
+
+- Mutation queue.
+- Sync cursor state.
+- Conflict records.
+- Any necessary sync metadata.
+
+Use Dexie migrations to preserve existing local records.
+
+Keep React components responsible for displaying state, not implementing synchronization logic.
+
+---
+
+# 11. Important data consistency requirements
+
+These rules are mandatory.
+
+### A. Never lose local data
+
+Cloud synchronization must never delete local journal content before the server has acknowledged the relevant operation.
+
+### B. Apply pull changes transactionally
+
+When applying a page of cloud changes:
+
+- Update local entities.
+- Update tombstones.
+- Update the sync cursor.
+
+These operations must be committed atomically so the cursor cannot advance if local data application fails.
+
+### C. Avoid sync loops
+
+Incoming cloud changes must not create new outgoing mutations.
+
+### D. Preserve pending local edits
+
+If an incoming cloud update targets an entity with unsynchronized local changes, do not overwrite the local version.
+
+Instead, invoke conflict detection or defer application safely.
+
+### E. Handle tombstones
+
+A deletion must propagate across devices.
+
+Do not physically remove a cloud entity immediately if other devices need to learn about the deletion.
+
+### F. Preserve attachment integrity
+
+This phase synchronizes attachment metadata only.
+
+Local image Blobs remain in IndexedDB. Cloudinary uploads and media synchronization belong to Phase 7.
+
+### G. Handle partial batch success
+
+A successful mutation must not be retried just because another mutation in the same batch failed.
+
+Track outcomes individually.
+
+---
+
+# 12. Testing and acceptance criteria
+
+Do not mark Phase 6 complete until the following scenarios have been tested.
+
+## Mutation queue
+
+- [ ] Creating an entry inserts a pending mutation.
+- [ ] Updating an entry inserts or coalesces a mutation safely.
+- [ ] Deleting an entry produces a tombstone mutation.
+- [ ] Local writes and queue writes are atomic.
+- [ ] Repeated edits do not create uncontrolled duplicate mutations.
+- [ ] A browser crash does not permanently strand processing mutations.
+
+## Push API
+
+- [ ] Valid mutations reach PostgreSQL.
+- [ ] Invalid payloads are rejected.
+- [ ] Unauthenticated requests are rejected.
+- [ ] Unauthorized timeline mutations are rejected.
+- [ ] Repeated mutation IDs are idempotent.
+- [ ] Partial batch failures are handled correctly.
+- [ ] Entity versions increment correctly.
+
+## Pull API
+
+- [ ] A new device retrieves cloud entries.
+- [ ] Incremental pull retrieves only new changes.
+- [ ] Pagination does not skip changes.
+- [ ] Tombstones are received.
+- [ ] Unauthorized timelines are excluded.
+- [ ] Sync cursors remain consistent.
+
+## Conflict resolution
+
+- [ ] Two devices editing the same entry trigger a conflict.
+- [ ] Both versions remain recoverable.
+- [ ] The user can resolve the conflict.
+- [ ] The resolution is submitted against the latest server version.
+- [ ] Journal content is never silently discarded.
+
+## Retry handling
+
+- [ ] Temporary network failures preserve mutations.
+- [ ] Backoff prevents request storms.
+- [ ] Validation errors are not retried endlessly.
+- [ ] Manual retry works.
+- [ ] Successful synchronization clears the appropriate pending state.
+
+## Multi-tab synchronization
+
+- [ ] Two tabs do not run competing sync cycles.
+- [ ] Both tabs can still edit locally.
+- [ ] A tab closing does not permanently hold the sync lock.
+- [ ] Lock acquisition is followed by a fresh queue check.
+- [ ] Fallback behavior is safe when Web Locks are unavailable.
+
+## Offline-first behavior
+
+- [ ] Create an entry while offline.
+- [ ] Edit an entry while offline.
+- [ ] Delete an entry while offline.
+- [ ] Refresh while offline.
+- [ ] Reopen the entry while offline.
+- [ ] Reconnect and confirm automatic synchronization.
+- [ ] Open another device or browser profile and confirm synchronized data appears.
+
+## Regression
+
+- [ ] Google OAuth remains functional.
+- [ ] Local PIN lock remains functional.
+- [ ] Private-by-default behavior remains intact.
+- [ ] Timeline permissions remain enforced.
+- [ ] Existing editor and dashboard still work.
+- [ ] Existing responsive layouts remain intact.
+
+---
+
+# 13. Performance and reliability
+
+- Use bounded batch sizes.
+- Avoid downloading the entire database on every sync.
+- Use incremental cursors.
+- Avoid unnecessary React rerenders.
+- Avoid long-running transactions.
+- Handle rate limits and server errors.
+- Avoid unbounded retry loops.
+- Ensure sync work does not block typing or local saves.
+- Add structured logs without logging private journal content.
+
+---
+
+# 14. Explicitly out of scope
+
+Do not implement:
+
+- Cloudinary signed upload endpoint.
+- Cloudinary media upload or deletion.
+- Image binary synchronization.
+- Timeline invitation system.
+- Email invitations.
+- New authentication providers.
+- End-to-end encryption.
+- Major UI redesign.
+- Replacement of Dexie with PostgreSQL.
+
+These belong to later phases.
+
+---
+
+# 15. Final verification and report
+
+Run:
+
+1. TypeScript checks.
+2. ESLint.
+3. Production build.
+4. Database migration checks.
+5. Automated API tests.
+6. Dexie mutation queue tests.
+7. Multi-tab browser tests.
+8. Offline/online browser tests.
+9. Conflict-resolution tests.
+
+Fix errors introduced by your changes.
+
+When finished, provide a report containing:
+
+- T24–T30 completion status.
+- Dexie schema changes and migrations.
+- Mutation queue architecture.
+- Push and pull API behavior.
+- Idempotency implementation.
+- Cursor strategy.
+- Conflict-resolution strategy.
+- Retry policy.
+- Web Locks implementation and fallback.
+- Security and authorization checks.
+- Tests performed and actual results.
+- TypeScript, lint, and production build results.
+- Any remaining manual steps or known limitations.
+
+**Do not claim that synchronization works merely because the API routes exist. Demonstrate that an offline mutation can survive refresh, synchronize after reconnection, and appear on a second authenticated device.**
+
+## Definition of Done
+
+A user can create, edit, and delete journal entries offline. Memora records each change in a durable local mutation queue. When connectivity returns, the application synchronizes changes with Neon PostgreSQL, retrieves updates from other devices, detects concurrent edits, preserves both versions when conflicts occur, and prevents multiple tabs from running competing synchronization cycles.
+
+All existing local-first functionality must continue working.

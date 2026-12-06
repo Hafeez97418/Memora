@@ -9,6 +9,7 @@ import {
   type LocalLockSummary,
 } from "@/lib/security/local-lock";
 import { startInactivityMonitor } from "@/lib/security/inactivity";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
 import { LockScreen } from "./LockScreen";
 
 interface AppLockContextValue {
@@ -31,6 +32,7 @@ const DEFAULT_SUMMARY: LocalLockSummary = {
 const AppLockContext = React.createContext<AppLockContextValue | null>(null);
 
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
+  const hydrated = useHydrated();
   const [summary, setSummary] =
     React.useState<LocalLockSummary>(DEFAULT_SUMMARY);
   const [isLoading, setIsLoading] = React.useState(true);
@@ -147,9 +149,14 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     [summary, isLocked, isLoading, lockNow, refreshLockConfig]
   );
 
-  // Never render private journal workspace content underneath the lock screen
-  // or before local lock status has been checked from IndexedDB.
-  if (isLoading) {
+  // During SSR and initial hydration (`!hydrated`), always render `{children}`
+  // so Next.js can prerender and validate all child route segments for instant
+  // navigation. No private journal data exists during SSR (IndexedDB is client-only
+  // and `useEntries`/`useEntry` stay gated until unlocked).
+  // Once hydrated on the client, withhold workspace children while checking the
+  // local lock state or while locked so private content is never mounted under
+  // the lock screen.
+  if (hydrated && isLoading) {
     return (
       <AppLockContext.Provider value={value}>
         <div
@@ -165,7 +172,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (isLocked && summary.enabled) {
+  if (hydrated && isLocked && summary.enabled) {
     return (
       <AppLockContext.Provider value={value}>
         <LockScreen
@@ -185,6 +192,10 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
       {children}
     </AppLockContext.Provider>
   );
+}
+
+export function useOptionalAppLock(): AppLockContextValue | null {
+  return React.useContext(AppLockContext);
 }
 
 export function useAppLock(): AppLockContextValue {

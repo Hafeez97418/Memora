@@ -1,12 +1,23 @@
 import type { LucideIcon } from "lucide-react";
-import { CloudAlert, CloudCheck, HardDrive, RefreshCw } from "lucide-react";
+import {
+  AlertTriangle,
+  Clock,
+  CloudAlert,
+  CloudCheck,
+  CloudOff,
+  HardDrive,
+  RefreshCw,
+} from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { SyncState } from "@/lib/types/journal";
+import type { GlobalSyncPhase } from "@/lib/sync/sync-types";
 import {
   Tooltip,
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+
+export type DisplaySyncStatus = SyncState | GlobalSyncPhase;
 
 interface SyncStatusConfig {
   label: string;
@@ -16,12 +27,25 @@ interface SyncStatusConfig {
   iconClass?: string;
 }
 
-const SYNC_STATUS_CONFIG: Record<SyncState, SyncStatusConfig> = {
+const SYNC_STATUS_CONFIG: Record<DisplaySyncStatus, SyncStatusConfig> = {
+  offline: {
+    label: "Offline",
+    description:
+      "You are offline. Changes stay safely saved on this device until you reconnect.",
+    icon: CloudOff,
+    badgeClass: "bg-secondary text-text-secondary",
+  },
   saved_locally: {
     label: "Saved locally",
     description: "Safely stored on this device. Will sync when connected.",
     icon: HardDrive,
     badgeClass: "bg-status-info-soft text-status-info",
+  },
+  pending_sync: {
+    label: "Pending sync",
+    description: "Saved locally and queued for cloud synchronization.",
+    icon: Clock,
+    badgeClass: "bg-status-pending-soft text-status-pending",
   },
   syncing: {
     label: "Syncing",
@@ -32,7 +56,7 @@ const SYNC_STATUS_CONFIG: Record<SyncState, SyncStatusConfig> = {
   },
   synced: {
     label: "Synced",
-    description: "Saved locally and synchronized with your backup.",
+    description: "Saved locally and acknowledged by cloud storage.",
     icon: CloudCheck,
     badgeClass: "bg-status-synced-soft text-status-synced",
   },
@@ -42,10 +66,17 @@ const SYNC_STATUS_CONFIG: Record<SyncState, SyncStatusConfig> = {
     icon: CloudAlert,
     badgeClass: "bg-status-failed-soft text-status-failed",
   },
+  conflict: {
+    label: "Conflict",
+    description:
+      "This entry changed on another device. Compare versions to resolve safely.",
+    icon: AlertTriangle,
+    badgeClass: "bg-status-pending-soft text-status-pending",
+  },
 };
 
 interface SyncStatusProps {
-  status: SyncState;
+  status: DisplaySyncStatus;
   compact?: boolean;
   className?: string;
 }
@@ -55,7 +86,7 @@ export function SyncStatus({
   compact = false,
   className,
 }: SyncStatusProps) {
-  const config = SYNC_STATUS_CONFIG[status];
+  const config = SYNC_STATUS_CONFIG[status] ?? SYNC_STATUS_CONFIG.saved_locally;
   const Icon = config.icon;
 
   if (compact) {

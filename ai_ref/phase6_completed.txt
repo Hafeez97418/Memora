@@ -1,0 +1,230 @@
+# Memora — Phase 6 Completion Report: Cloud Synchronization (T24–T30)
+
+Date: 2026-12-06
+Workspace: /home/Hafeez/Desktop/work/memora
+Stack: Next.js 16.5.0 (App Router, Cache Components + Partial Prefetching), React 19.3.1, TypeScript (strict), Dexie.js + dexie-react-hooks, Neon PostgreSQL + Drizzle ORM 0.45.4, Auth.js v5 (`next-auth@5.0.0-beta.32`), Zod v4 (`4.6.7`), Tailwind CSS v4, shadcn/ui (`base-rhea` on `@base-ui/react`).
+
+---
+
+## 1. T24–T30 Task Completion Status
+
+| Task | Title | Status | Key Artifacts |
+|---|---|---|---|
+| **T24** | Local Mutation Queue (Dexie v3) | **Done** | `lib/db/schema.ts`, `lib/db/database.ts`, `lib/sync/mutation-queue.ts`, `lib/db/entry-repository.ts`, `lib/db/attachment-repository.ts` |
+| **T25** | Background Sync Engine & Trigger Coordinator | **Done** | `lib/sync/sync-engine.ts`, `lib/sync/sync-coordinator.ts`, `lib/sync/retry-policy.ts`, `lib/hooks/use-online-status.ts`, `components/sync/SyncProvider.tsx` |
+| **T26** | Push Sync API & Client Push Pipeline | **Done** | `lib/db/schema/sync-changes.ts`, `lib/db/schema/sync-mutation-receipts.ts`, `drizzle/0001_add_sync_infrastructure.sql`, `lib/validation/sync.ts`, `lib/sync/server/push-service.ts`, `app/api/v1/sync/push/route.ts`, `lib/sync/push-mutations.ts` |
+| **T27** | Pull Sync API & Client Incremental Pull Pipeline | **Done** | `lib/sync/server/pull-service.ts`, `app/api/v1/sync/pull/route.ts`, `lib/sync/pull-changes.ts`, `lib/utils/markdown.ts` (`markdownToTiptapJson`) |
+| **T28** | Conflict Detection & Explicit Resolution Flow | **Done** | `lib/sync/conflict-resolver.ts`, `components/sync/ConflictResolverDialog.tsx`, `components/journal/JournalEditor.tsx`, `components/journal/EntryWorkspace.tsx` |
+| **T29** | Sync Status UI Integration | **Done** | `components/journal/SyncStatus.tsx`, `components/sync/SidebarSyncStrip.tsx`, `components/dashboard/JournalQuickInfo.tsx`, `components/layout/Sidebar.tsx`, `components/layout/MobileNavigation.tsx`, `app/(workspace)/layout.tsx` |
+| **T30** | Multi-Tab Synchronization Locking (Web Locks + IDB Fallback) | **Done** | `lib/sync/sync-lock.ts` |
+
+---
+
+## 2. Dexie Schema Changes & Migrations
+
+### IndexedDB Schema Upgrade (Dexie v2 -> v3 / IDB v20 -> v30)
+Defined in `lib/db/schema.ts` (`MEMORA_DB_VERSION = 3`, `MEMORA_DB_SCHEMA_V3`) and `lib/db/database.ts`:
+
+- **Preserved existing stores**: `entries`, `attachments`, `security`, `meta` (no Phase 3/4 records are ever dropped).
+- **New `entries` field**: `server_version?: number | null` separates the last server-acknowledged cloud version (`null` until first cloud acknowledgement) from the locally incrementing `version` counter used by debounced autosave. This prevents rapid local typing from creating false version conflicts while accurately detecting true cross-device divergence.
+- **New `attachments` field**: `server_synced?: boolean` tracks whether attachment metadata has been acknowledged by PostgreSQL. Local image `Blob` binaries and thumbnails remain strictly in IndexedDB (Cloudinary binary sync is deferred to Phase 7).
+- **Extended `SyncState` union** (`lib/types/journal.ts`):
+  `"saved_locally" | "pending_sync" | "syncing" | "synced" | "sync_failed" | "conflict"` (plus global `"offline"` phase in `GlobalSyncPhase`).
+- **New Dexie tables**:
+  1. `sync_mutations`: `"id, status, [entity_type+entity_id], created_at, next_retry_at"`
+  2. `sync_conflicts`: `"id, entry_id, resolved_at, created_at"`
+  3. `sync_state`: `"key"` (stores `sync_cursor`, `last_synced_at`, `last_sync_error`, `personal_timeline_id`, and fallback `sync_lease`).
+- **Upgrade function (`.version(3).upgrade(tx)`)**:
+  - Backfills `server_version` on all existing v1/v2 entries (`entry.version` if previously marked `"synced"`, otherwise `null`).
+  - Automatically seeds a `pending` `create` mutation in `sync_mutations` for every active, unsynced local entry created during Phases 3–4 so pre-existing entries synchronize cleanly on first online login.
+
+---
+
+## 3. PostgreSQL Sync Schema & Migration
+
+Added two Drizzle schema modules and applied migration `drizzle/0001_add_sync_infrastructure.sql` to live Neon PostgreSQL via `bun run db:migrate`:
+
+1. **`sync_changes`** (`lib/db/schema/sync-changes.ts`):
+   - `seq BIGSERIAL PRIMARY KEY` — strictly monotonic server-assigned change sequence used as the pull cursor (never relies on client clocks).
+   - `timeline_id UUID NOT NULL REFERENCES timelines(id) ON DELETE CASCADE`
+   - `entity_type TEXT NOT NULL CHECK (entity_type IN ('entry', 'attachment'))`
+   - `entity_id UUID NOT NULL`
+   - `operation TEXT NOT NULL CHECK (operation IN ('create', 'update', 'delete'))`
+   - `entity_version INTEGER NOT NULL DEFAULT 1`
+   - `changed_at TIMESTAMPTZ NOT NULL DEFAULT now()`
+   - Indexes: `sync_changes_timeline_seq_idx (timeline_id, seq)` and `sync_changes_entity_seq_idx (entity_type, entity_id, seq)`.
+2. **`sync_mutation_receipts`** (`lib/db/schema/sync-mutation-receipts.ts`):
+   - `mutation_id UUID PRIMARY KEY` — client-generated idempotency key.
+   - `user_id UUID NOT NULL REFERENCES users(id) ON DELETE CASCADE`
+   - `entity_type`, `entity_id`, `operation`, `outcome`, `server_version`, `response_payload JSONB`, `created_at TIMESTAMPTZ`.
+   - Index: `sync_mutation_receipts_user_created_idx (user_id, created_at)`.
+
+---
+
+## 4. Mutation Queue Architecture
+
+Implemented in `lib/sync/mutation-queue.ts` and wired atomically into `lib/db/entry-repository.ts` and `lib/db/attachment-repository.ts`:
+
+- **Strict Local Atomicity**: Every local `createEntry`, `updateEntry`, `deleteEntryAndAttachments`, `addAttachmentToEntry`, `removeAttachmentById`, and `reorderEntryAttachments` executes both the local store write (`entries` / `attachments`) and the queue write (`sync_mutations`) inside the **same Dexie `rw` transaction**.
+- **Safe Coalescing Rules** (never mutates in-flight `"processing"` mutations):
+  - `create` + `update` -> single `create` mutation with latest payload.
+  - `update` + `update` -> single `update` mutation preserving original `base_version` with latest payload.
+  - Unsynced `create` + `delete` (when `server_version === null` and no mutation is in-flight) -> cancels the queued `create` mutation cleanly without emitting a dead tombstone.
+  - Synced entry `delete` -> soft-tombstones local entry (`deleted_at = now`), removes pending/failed updates, and enqueues a single `delete` tombstone mutation with `base_version = entry.server_version`.
+- **At-Most-One In-Flight Mutation Per Entity**: `claimPendingMutations` skips claiming a second pending mutation for any `[entity_type:entity_id]` that already has a `"processing"` mutation, preventing self-racing concurrent HTTP requests for the same entry.
+- **FIFO & Parent-Before-Child Ordering**: Claims `entry` mutations before `attachment` mutations in `created_at` order so parent entries exist in PostgreSQL before attachment metadata references them.
+- **Crash Recovery**: `recoverStaleProcessingMutations` resets any mutation stuck in `"processing"` beyond `STALE_PROCESSING_MS` (60s) back to `"pending"` at the start of every sync cycle.
+- **In-Flight Follow-Up Rebasing**: If the user keeps typing while an earlier push is in-flight, `push-mutations.ts` rebases queued follow-up mutations' `base_version` to the newly acknowledged `serverVersion` and keeps `sync_state = "pending_sync"` (never prematurely showing `"Synced"`).
+
+---
+
+## 5. Push & Pull API Behavior
+
+### `POST /api/v1/sync/push` (`app/api/v1/sync/push/route.ts`, `lib/sync/server/push-service.ts`)
+- Authenticates via `requireAuthenticatedAccount()` (returns `401` when unauthenticated; `Cache-Control: no-store`).
+- Validates batch payload with `syncPushRequestSchema` (1–50 mutations per batch; strict Zod schemas for entry create/update/delete and attachment metadata create/update/delete; rejects malformed UUIDs, invalid dates/coordinates, or unknown fields with `400`).
+- Processes each mutation in its own PostgreSQL transaction so partial batch failures are isolated: a conflicting or unauthorized mutation never rolls back sibling valid mutations in the same batch.
+- Returns per-mutation status: `"applied"`, `"already_applied"`, `"conflict"` (with full `conflictEntry` server snapshot), or `"rejected"` (with `{ code, message, retryable }`).
+- Appends a monotonic row to `sync_changes` on every applied entry or attachment change, synchronizes user-scoped tags (`tags` + `entry_tags`), and increments `entries.version` strictly on the server.
+
+### `GET /api/v1/sync/pull` (`app/api/v1/sync/pull/route.ts`, `lib/sync/server/pull-service.ts`)
+- Authenticates via `requireAuthenticatedAccount()` (returns `401` when unauthenticated; `Cache-Control: no-store`).
+- Validates `cursor` (>= 0 integer), `limit` (1–100, default 50), and optional `timelineId` via `syncPullQuerySchema`.
+- Resolves the caller's authorized active timelines via `timeline_members` (`revoked_at IS NULL`, `timelines.deleted_at IS NULL`), enforcing the Phase 5 personal-timeline owner invariant (`!isPersonal || ownerId === actor.id`).
+- Returns deduplicated entry snapshots (including user-scoped tags and `deletedAt` tombstones), attachment metadata (no binaries), `nextCursor`, `hasMore`, `serverTime`, and `personalTimelineId`.
+
+---
+
+## 6. Idempotency Implementation
+
+- Every client mutation is assigned a stable UUID (`SyncMutationRecord.id`) upon enqueue.
+- Before applying any mutation, `processSingleMutation` checks `sync_mutation_receipts` inside the same SQL transaction.
+- If a receipt exists for the same `user_id`, the server returns the stored `response_payload` with `status: "already_applied"` without re-applying the write, duplicating rows, or double-incrementing `entries.version`.
+- If a receipt belongs to a different user, the server rejects with `FORBIDDEN` (`retryable: false`).
+
+---
+
+## 7. Cursor Strategy & Atomic Pull Application
+
+- **Server-Assigned Monotonic Sequence**: Pull cursors use `sync_changes.seq` (`BIGSERIAL`) rather than wall-clock timestamps, eliminating clock-skew bugs and missed concurrent writes.
+- **Pagination**: Pull queries `seq > cursor` ordered by `seq ASC` with `limit + 1` rows; if `limit + 1` rows exist, `hasMore = true` and `nextCursor` is set to the `seq` of the last row returned in that page.
+- **Initial Bootstrap (`cursor === 0`)**: Covers both `sync_changes` rows and any pre-existing Phase 5 rows inserted outside the sync push endpoint (so new devices always receive all authorized entries).
+- **Transactional Client Application (`lib/sync/pull-changes.ts`)**: Each pulled page updates `entries`, `attachments` (preserving existing local `local_blob` and `local_thumb_data_url`), `sync_conflicts`, and `sync_state.sync_cursor` inside a **single atomic Dexie `rw` transaction**. If applying any page fails, `sync_cursor` does not advance.
+- **Zero Sync Loops**: Incoming pull writes write directly to `db.entries` / `db.attachments` and NEVER enqueue outgoing mutations in `sync_mutations`.
+- **Markdown Restoration**: Pulled cloud entries restore rich-text formatting in Tiptap via `markdownToTiptapJson()` (`lib/utils/markdown.ts`), while preserving existing `body_json` on same-device echoes when `body_markdown` is unchanged.
+
+---
+
+## 8. Conflict-Resolution Strategy
+
+Implemented in `lib/sync/conflict-resolver.ts`, `lib/sync/push-mutations.ts`, `lib/sync/pull-changes.ts`, and `components/sync/ConflictResolverDialog.tsx`:
+
+- **Optimistic Concurrency Control**:
+  - Push compares `mutation.baseVersion` against PostgreSQL `entries.version`. Any mismatch (including stale edits against a tombstoned entry, or stale deletes against a newer cloud edit) returns `status: "conflict"` with the latest `conflictEntry` snapshot without overwriting cloud data.
+  - Pull checks whether the target entry has active local mutations; if `cloudEntry.version > localEntry.server_version`, pull NEVER overwrites local unsynced text and instead creates a `SyncConflictRecord`.
+- **Conflict Types Preserved**: `edit_edit`, `local_delete_cloud_edit`, and `local_edit_cloud_delete`. Both `local_snapshot` and `cloud_snapshot` are stored durably in Dexie `sync_conflicts`.
+- **Explicit User Resolution UI (`ConflictResolverDialog`)**:
+  - Displays calm side-by-side/stacked **This device (local)** vs **Cloud copy (vN)** cards with timestamps and deletion notices.
+  - Offers three explicit resolution choices:
+    1. **Keep local**: Rebases local content (or local deletion) onto `cloud_snapshot.version`, clears superseded mutations, and pushes cleanly to the server (including restoring `deletedAt: null` when resolving `local_edit_cloud_delete`).
+    2. **Keep cloud**: Applies `cloud_snapshot` (or accepts cloud deletion), sets `server_version = cloud.version`, `sync_state = "synced"`, and clears conflicting mutations with zero outgoing push loops.
+    3. **Merge manually**: Opens an editable combined title + Markdown draft pre-populated with both versions, saves locally, rebases onto `cloud_snapshot.version`, and pushes cleanly.
+  - **Superseded In-Flight Guard**: `resolveConflict` clears superseded mutations for the entry, and `push-mutations.ts` ignores stale HTTP responses for removed mutations or already-reconciled server versions (`existingEntry.server_version >= conflictEntry.version`).
+
+---
+
+## 9. Retry Policy
+
+Implemented in `lib/sync/retry-policy.ts` and `lib/sync/push-mutations.ts`:
+
+- **Exponential Backoff with Bounded Jitter**: `baseDelayMs = 2_000`, doubling per attempt (`2s, 4s, 8s, ...`) up to `maxDelayMs = 300_000` (5 minutes) with +/-25% bounded jitter.
+- **`Retry-After` Respect**: `parseRetryAfterMs()` parses both delta-seconds and HTTP-date `Retry-After` headers from `429`/`503` responses and waits at least the server-requested interval.
+- **Retryable vs Permanent Classification**:
+  - Retryable: network failures, HTTP `408`, `429`, and `5xx` (up to `maxAttempts = 8`, after which mutations transition to `"failed"` for explicit user attention).
+  - Non-retryable: HTTP `400`, `403`, `404`, `422`, and server `rejected` outcomes with `retryable: false` transition immediately to `"failed"` without burning retry loops.
+  - Auth expiration (`401`): Releases claimed mutations back to `"pending"` without incrementing failure exhaustion so synchronization resumes cleanly after re-authentication.
+- **Manual Recovery**: Users can click **Retry sync** (sidebar strip or dashboard) which resets failed mutations via `retryAllFailedMutations()` and triggers an immediate sync cycle.
+
+---
+
+## 10. Multi-Tab Locking (Web Locks API + Fallback)
+
+Implemented in `lib/sync/sync-lock.ts`:
+
+- **Primary Mechanism (Web Locks API)**: Uses `navigator.locks.request("memora-cloud-sync-v1", { ifAvailable: true }, ...)`.
+  - If another tab currently holds the sync lock, the requesting tab immediately skips overlapping network sync (`skippedDueToLock: true`) and schedules a quiet recheck if pending work remains.
+  - If the lock-holding tab crashes or closes, the browser automatically releases the Web Lock.
+- **Fallback Mechanism (`idb-lease`)**: When `navigator.locks` is unavailable, acquires a best-effort IndexedDB lease stored in `sync_state` (`key: "sync_lease"`, TTL `45_000ms`) via an atomic Dexie `rw` transaction checking expiration, and releases only if `ownerId` still matches.
+- **Non-Blocking Guarantee**: Local Dexie reads, writes, and Tiptap autosaves NEVER acquire the sync lock, so editing in Tab 2 remains completely instantaneous while Tab 1 synchronizes.
+
+---
+
+## 11. Security & Authorization Checks
+
+- Both `POST /api/v1/sync/push` and `GET /api/v1/sync/pull` require a verified Auth.js session via `requireAuthenticatedAccount()`, deriving `userId` strictly from the authenticated server session (never trusting client user IDs).
+- Timeline mutations verify active membership and role (`owner` or `contributor`, with contributors restricted to editing/deleting their own entries; `viewer` and non-member pushes are rejected with `retryable: false`).
+- Pull responses only include timelines where the caller has an active `timeline_members` record and enforce the personal-timeline ownership invariant.
+- No private journal titles, bodies, credentials, or session tokens are logged by sync services or UI components.
+- `public/sw.js` continues to bypass `/api/*`, ensuring sync traffic never hits stale Service Worker caches.
+- `SyncProvider` and `AppLockProvider` always render `{children}` during SSR (`cacheComponents: true`), preserving instant-navigation validation with zero dropped segments.
+
+---
+
+## 12. Verification Performed & Actual Results
+
+### A. Static Checks, Build & Schema Verification
+1. `bunx next typegen && bunx tsc --noEmit` — **PASS** (0 TypeScript errors).
+2. `bun run lint` — **PASS** (0 ESLint errors or warnings).
+3. `bun run db:check` — **PASS** (`Everything's fine`, Drizzle snapshot matches schema).
+4. `bun run db:migrate` — **PASS** (`0001_add_sync_infrastructure.sql` applied cleanly to Neon PostgreSQL; 9 core + sync tables live).
+5. `bun run build` — **PASS** (Next.js 16.5.0 Turbopack production build succeeded; 19/19 static/PPR routes generated; `/api/v1/sync/push` and `/api/v1/sync/pull` built as dynamic server routes).
+
+### B. Automated Unit & Live Neon Integration Tests
+1. `bun run test:unit` (`tests/validation.test.ts`) — **PASS** (7/7 tests passed; Phase 5 validation regression verified).
+2. `bun run test:db` (`tests/database-and-authz.test.ts`) — **PASS** (5/5 live Neon DB & authorization regression tests passed).
+3. `bun run test:sync` (`tests/sync-push-pull.test.ts`) — **PASS** (6/6 tests passed in 89.27s against live Neon PostgreSQL):
+   - Retry policy HTTP classification, exponential backoff, `Retry-After` delta-seconds & HTTP-date parsing, max attempts.
+   - Sync Zod validation bounds for push batches and pull queries.
+   - Markdown <-> Tiptap JSON round-trip formatting preservation.
+   - Live Neon push of entry create/update + attachment metadata and idempotent replay (`already_applied` without version increment).
+   - Live Neon conflict detection for `edit_edit`, `local_delete_cloud_edit`, `local_edit_cloud_delete`, explicit resolution restore (`deletedAt: null`), and partial batch isolation.
+   - Viewer/outsider push rejection, personal-timeline pull isolation, multi-page paginated pull (`limit=2`), empty incremental pull at latest cursor, and tombstone pull propagation.
+
+### C. End-to-End Two-Device & Multi-Tab Browser Verification (Playwright + Chromium + Live Neon + Production Server)
+Ran `verify_phase6_e2e.mjs` against `next start -H 127.0.0.1 -p 3106` with real Neon PostgreSQL and two isolated Chromium browser contexts (Device A and Device B):
+1. **Unauthenticated API Protection**: `POST /api/v1/sync/push` and `GET /api/v1/sync/pull?cursor=0` returned HTTP `401` — **PASS**.
+2. **Dexie v2 -> v3 Upgrade Migration**: Pre-seeded IDB v20 with a Phase 4 local entry; verified automatic upgrade to IDB v30 preserving the entry and seeding 1 pending `create` mutation — **PASS**.
+3. **Device A Offline Write, Coalescing, Reopen Survival & Reconnect Sync**:
+   - Went offline (`setOffline(true)`), wrote `"Offline Morning Notes"`, edited again while offline; verified 1 coalesced `create` mutation and `0` sync HTTP requests while offline.
+   - Closed and reopened tab, reconnected online; verified automatic push to Neon (`server_version === 1`, `sync_state === "synced"`, `0` pending mutations) — **PASS**.
+4. **Device B Second-Device Pull**: Opened isolated Context B (empty IndexedDB, same authenticated account); verified automatic initial pull retrieved `"Offline Morning Notes"` from Neon and rendered it on `/dashboard` — **PASS**.
+5. **Two-Device Conflict Detection & Merge Resolution**:
+   - Device A went offline; Device B edited entry online and synced v2 to Neon; Device A edited the same entry offline against `server_version = 1`.
+   - Reconnected Device A; verified conflict detected without losing either version, `ConflictResolverDialog` rendered both `"Device A Offline Revision"` and `"Device B Cloud Revision"`, clicked **Merge manually** -> **Save merged entry** -> pushed v3 to Neon (`sync_state === "synced"`).
+   - Synced Device B -> verified Device B pulled `"Merged Final Reflection"` at `server_version === 3` with zero sync loops — **PASS**.
+6. **Multi-Tab Web Locks Mutual Exclusion**: Held `memora-cloud-sync-v1` in Tab 1 while Tab 2 attempted `ifAvailable` lock acquisition; confirmed Tab 2 skipped concurrent sync (`gotLock: false`) while local IndexedDB reads remained completely non-blocking, then acquired the lock once Tab 1 released it — **PASS**.
+7. **Delete Tombstone Cross-Device Propagation**: Deleted entry on Device A, confirmed tombstone pushed to Neon, synced Device B, and confirmed Device B received `deleted_at !== null` — **PASS**.
+8. **Console/Page Errors & Cleanup**: `0` console errors, `0` uncaught page errors; all temporary `@test.memora.invalid` test rows cleaned up from Neon PostgreSQL — **PASS**.
+
+### D. Dev Mode Instant-Navigation & Phase 2–4 Regression
+Ran `verify_dev_instant.mjs` against `next dev`:
+- `droppedInServerLog`: `false`
+- `hasDroppedSegmentInOverlay`: `false`
+- `hasInstantWarningInOverlay`: `false`
+- `hasIssueBadge`: `false`
+- `consoleErrors`: `[]`, `consoleWarningsCount`: `0`, `hydrationWarningsInConsole`: `[]`, `pageErrors`: `[]` — **PASS**.
+
+---
+
+## 13. Bugs Discovered & Fixed During Verification
+
+1. **Delete-vs-Edit Conflict Restore Guard (`lib/sync/server/push-service.ts`)**: Initially rejected updates whenever `existingEntry.deletedAt !== null` even when `baseVersion === existingEntry.version`. Updated so stale edits (`baseVersion !== existingEntry.version`) still return `conflict`, while an explicit user conflict resolution (`Keep local` / `Merge`) carrying `baseVersion === existingEntry.version` restores `deletedAt: null`.
+2. **In-Flight Self-Racing Conflict Race (`lib/sync/mutation-queue.ts`, `lib/sync/conflict-resolver.ts`, `lib/sync/push-mutations.ts`)**: Two-device E2E testing uncovered a race where a second in-flight push for the same entry returned a stale conflict after the user had already saved and pushed the merged v3 resolution. Fixed by enforcing at-most-one in-flight mutation per entity in `claimPendingMutations`, clearing superseded mutations during `resolveConflict`, and ignoring stale HTTP responses for removed mutations or already-reconciled server versions.
+
+---
+
+## 14. Known Limitations & Next-Phase Scope
+
+- **Attachment Binary Synchronization (Phase 7)**: Per Phase 6 scope, only attachment *metadata* (`entry_attachments` rows) synchronizes between devices. Local compressed WebP `Blob` binaries remain in IndexedDB on the originating device; on a second device, metadata-only attachments display a quiet placeholder (`"Photo synced from another device"`) until Phase 7 implements signed Cloudinary uploads/downloads.
+- **Shared Timeline Invitations (Phase 8)**: Timeline sharing UI and invite links are out of scope for Phase 6; however, sync push/pull already enforces full multi-timeline role authorization (`owner`, `contributor`, `viewer`).
+- **Live Google OAuth Interactive Flow**: Full two-device browser verification minted an Auth.js v5 JWT cookie locally using `AUTH_SECRET` to exercise real `/api/v1/sync/push` and `/api/v1/sync/pull` routes without automating Google's external OAuth consent screen. Real Google OAuth login remains unchanged from Phase 4 and requires valid `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` in `.env.local`.

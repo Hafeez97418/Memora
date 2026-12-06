@@ -1,7 +1,7 @@
 "use client";
 
 import * as React from "react";
-import { ArrowLeft, ArrowRight, Trash2 } from "lucide-react";
+import { ArrowLeft, ArrowRight, ImageOff, Trash2 } from "lucide-react";
 import type { LocalEntryAttachment } from "@/lib/types/journal";
 import { formatFileSize } from "@/lib/utils/image-compression";
 import { MAX_ATTACHMENTS_PER_ENTRY } from "@/lib/db/schema";
@@ -71,12 +71,24 @@ export function EntryAttachments({
   }, []);
 
   const openLightbox = React.useCallback((attachment: LocalEntryAttachment) => {
+    const previewUrl =
+      attachment.cloudinary_url || attachment.local_thumb_data_url || "";
+    const hasLocalBinary =
+      attachment.local_blob instanceof Blob && attachment.local_blob.size > 0;
+    if (!hasLocalBinary && !previewUrl) {
+      return;
+    }
     if (activeUrlRef.current) {
       URL.revokeObjectURL(activeUrlRef.current);
+      activeUrlRef.current = null;
     }
-    const url = URL.createObjectURL(attachment.local_blob);
-    activeUrlRef.current = url;
-    setActiveLightbox({ id: attachment.id, objectUrl: url });
+    if (hasLocalBinary) {
+      const url = URL.createObjectURL(attachment.local_blob);
+      activeUrlRef.current = url;
+      setActiveLightbox({ id: attachment.id, objectUrl: url });
+    } else {
+      setActiveLightbox({ id: attachment.id, objectUrl: previewUrl });
+    }
   }, []);
 
   React.useEffect(() => {
@@ -125,24 +137,34 @@ export function EntryAttachments({
       </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {attachments.map((attachment, index) => (
+        {attachments.map((attachment, index) => {
+          const thumbSrc =
+            attachment.local_thumb_data_url || attachment.cloudinary_url || "";
+          return (
           <div
             key={attachment.id}
             className="group relative flex flex-col overflow-hidden rounded-lg border border-border bg-secondary/40"
           >
-            <button
-              type="button"
-              onClick={() => openLightbox(attachment)}
-              aria-label={`View photo ${index + 1} full size`}
-              className="relative aspect-[4/3] w-full overflow-hidden bg-secondary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
-            >
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={attachment.local_thumb_data_url}
-                alt={attachment.alt_text ?? `Attached photo ${index + 1}`}
-                className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
-              />
-            </button>
+            {thumbSrc ? (
+              <button
+                type="button"
+                onClick={() => openLightbox(attachment)}
+                aria-label={`View photo ${index + 1} full size`}
+                className="relative aspect-[4/3] w-full overflow-hidden bg-secondary outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={thumbSrc}
+                  alt={attachment.alt_text ?? `Attached photo ${index + 1}`}
+                  className="size-full object-cover transition-transform duration-200 group-hover:scale-[1.02]"
+                />
+              </button>
+            ) : (
+              <div className="flex aspect-[4/3] w-full flex-col items-center justify-center gap-1.5 bg-secondary/60 px-2 text-center text-xs text-text-muted">
+                <ImageOff className="size-4" aria-hidden="true" />
+                <span>Photo synced from another device</span>
+              </div>
+            )}
 
             <div className="flex items-center justify-between gap-1 border-t border-border/80 bg-surface px-2 py-1">
               <span className="truncate text-[11px] text-text-muted">
@@ -190,7 +212,8 @@ export function EntryAttachments({
               </div>
             </div>
           </div>
-        ))}
+          );
+        })}
       </div>
 
       <Dialog

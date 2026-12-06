@@ -9,6 +9,7 @@ import type {
 } from "@/lib/types/journal";
 import { ensureDatabaseOpen, isIndexedDBAvailable } from "@/lib/db/database";
 import { toJournalEntryPreview } from "@/lib/db/entry-repository";
+import { useOptionalAppLock } from "@/components/security/AppLockProvider";
 import { useHydrated } from "./use-hydrated";
 
 interface UseEntriesResult {
@@ -26,10 +27,13 @@ interface QueryPayload {
 
 export function useEntries(): UseEntriesResult {
   const hydrated = useHydrated();
+  const appLock = useOptionalAppLock();
+  const canQueryLocalDb =
+    hydrated && !(appLock?.isLoading ?? false) && !(appLock?.isLocked ?? false);
 
   const data = useLiveQuery<QueryPayload | undefined>(
     async () => {
-      if (!hydrated || !isIndexedDBAvailable()) {
+      if (!canQueryLocalDb || !isIndexedDBAvailable()) {
         return undefined;
       }
 
@@ -76,16 +80,16 @@ export function useEntries(): UseEntriesResult {
         };
       }
     },
-    [hydrated]
+    [canQueryLocalDb]
   );
 
   return React.useMemo(
     () => ({
-      entries: data?.entries ?? [],
-      rawEntries: data?.rawEntries ?? [],
-      isLoading: !hydrated || data === undefined,
-      error: data?.error ?? null,
+      entries: canQueryLocalDb ? (data?.entries ?? []) : [],
+      rawEntries: canQueryLocalDb ? (data?.rawEntries ?? []) : [],
+      isLoading: !canQueryLocalDb || data === undefined,
+      error: canQueryLocalDb ? (data?.error ?? null) : null,
     }),
-    [hydrated, data]
+    [canQueryLocalDb, data]
   );
 }

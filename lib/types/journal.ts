@@ -1,6 +1,12 @@
 import type { JSONContent } from "@tiptap/react";
 
-export type SyncState = "saved_locally" | "syncing" | "synced" | "sync_failed";
+export type SyncState =
+  | "saved_locally"
+  | "pending_sync"
+  | "syncing"
+  | "synced"
+  | "sync_failed"
+  | "conflict";
 
 export type SaveStatus = "idle" | "saving" | "saved_locally" | "save_failed";
 
@@ -31,6 +37,8 @@ export interface LocalJournalEntry {
   latitude?: number | null;
   longitude?: number | null;
   version: number;
+  /** Last version acknowledged by Neon PostgreSQL (null until first successful sync) */
+  server_version?: number | null;
   deleted_at: string | null;
   sync_state: SyncState;
   /** Future-ready local fields for tags and timeline relationships */
@@ -60,6 +68,7 @@ export interface LocalEntryAttachment {
   cloudinary_public_id?: string | null;
   cloudinary_url?: string | null;
   upload_state?: AttachmentUploadState;
+  server_synced?: boolean;
   alt_text?: string | null;
 }
 

@@ -5,6 +5,7 @@ import Link from "next/link";
 import { AlertCircle, ArrowLeft, BookOpen } from "lucide-react";
 import { useEntry } from "@/lib/hooks/use-entry";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { useOptionalSync } from "@/components/sync/SyncProvider";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/dashboard/EmptyState";
 import { JournalEditor } from "./JournalEditor";
@@ -49,6 +50,8 @@ interface EntryWorkspaceProps {
 
 export function EntryWorkspace({ entryId }: EntryWorkspaceProps) {
   const hydrated = useHydrated();
+  const sync = useOptionalSync();
+  const resolutionNonce = sync?.lastResolutionNonce ?? 0;
 
   const resolvedEntryId = React.useMemo(() => {
     if (!hydrated) return null;
@@ -134,7 +137,7 @@ export function EntryWorkspace({ entryId }: EntryWorkspaceProps) {
 
   return (
     <JournalEditor
-      key={entry.id}
+      key={`${entry.id}-${resolutionNonce}`}
       initialEntry={entry}
       liveAttachments={attachments}
       backHref="/journal"

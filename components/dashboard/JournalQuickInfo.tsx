@@ -1,15 +1,25 @@
+"use client";
+
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   BookText,
   Calendar,
   CloudAlert,
+  CloudCheck,
+  CloudOff,
   HardDrive,
   Lock,
+  RefreshCw,
   Search,
   Users,
 } from "lucide-react";
 import type { JournalEntry } from "@/lib/types/journal";
+import { useOptionalSync } from "@/components/sync/SyncProvider";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { SyncStatus } from "@/components/journal/SyncStatus";
+import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 
 interface JournalQuickInfoProps {
@@ -43,14 +53,91 @@ const QUICK_LINKS = [
   },
 ];
 
+function formatSyncTime(iso: string | null): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toLocaleTimeString(undefined, {
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
 export function JournalQuickInfo({ entries }: JournalQuickInfoProps) {
+  const hydrated = useHydrated();
+  const sync = useOptionalSync();
+
+  const phase = sync?.phase ?? "saved_locally";
+  const pendingCount = sync?.pendingCount ?? 0;
+  const failedCount =
+    sync?.failedCount ??
+    entries.filter((e) => e.syncStatus === "sync_failed").length;
+  const conflictCount =
+    sync?.conflictCount ??
+    entries.filter((e) => e.syncStatus === "conflict").length;
   const localOnlyCount = entries.filter(
-    (e) => e.syncStatus === "saved_locally"
+    (e) => e.syncStatus === "saved_locally" || e.syncStatus === "pending_sync"
   ).length;
-  const syncingCount = entries.filter((e) => e.syncStatus === "syncing").length;
-  const failedCount = entries.filter(
-    (e) => e.syncStatus === "sync_failed"
-  ).length;
+  const lastSyncedLabel = hydrated ? formatSyncTime(sync?.lastSyncedAt ?? null) : null;
+
+  let heading = "All journal entries are safely saved on this device";
+  let detail =
+    localOnlyCount > 0
+      ? `${localOnlyCount} ${localOnlyCount === 1 ? "entry" : "entries"} saved locally. Sign in online to back up across devices.`
+      : "Writing continues uninterrupted offline and syncs automatically when signed in.";
+  let StatusIcon = HardDrive;
+  let iconColor = "text-status-info";
+
+  if (phase === "offline") {
+    heading = "Working offline — local notebook is active";
+    detail =
+      pendingCount > 0
+        ? `${pendingCount} queued ${pendingCount === 1 ? "change" : "changes"} will sync automatically once your connection returns.`
+        : "Every edit is saved safely on this device and will synchronize when you reconnect.";
+    StatusIcon = CloudOff;
+    iconColor = "text-text-muted";
+  } else if (phase === "conflict") {
+    heading =
+      conflictCount === 1
+        ? "1 entry has a sync conflict"
+        : `${conflictCount} entries have sync conflicts`;
+    detail =
+      "Both your local copy and the cloud copy have been preserved. Compare versions to choose what to keep.";
+    StatusIcon = AlertTriangle;
+    iconColor = "text-status-pending";
+  } else if (phase === "sync_failed") {
+    heading =
+      failedCount === 1
+        ? "1 change needs sync attention"
+        : `${failedCount} changes need sync attention`;
+    detail =
+      sync?.lastError ||
+      "Your local copy is intact. Retry synchronization when ready.";
+    StatusIcon = CloudAlert;
+    iconColor = "text-status-failed";
+  } else if (phase === "syncing") {
+    heading = "Synchronizing with cloud storage…";
+    detail = "Pushing local edits and checking for updates from your other devices.";
+    StatusIcon = RefreshCw;
+    iconColor = "text-status-pending motion-safe:animate-spin";
+  } else if (phase === "pending_sync") {
+    heading =
+      pendingCount === 1
+        ? "1 local change waiting to sync"
+        : `${pendingCount} local changes waiting to sync`;
+    detail = sync?.isAuthenticated
+      ? "Saved locally and queued for background synchronization."
+      : "Saved locally. Sign in with Google to synchronize with cloud backup.";
+    StatusIcon = HardDrive;
+    iconColor = "text-status-pending";
+  } else if (phase === "synced") {
+    heading = "Synced across your devices";
+    detail = lastSyncedLabel
+      ? `Last synced at ${lastSyncedLabel}. Local copies remain available offline.`
+      : "All local changes are acknowledged by cloud storage and available offline.";
+    StatusIcon = CloudCheck;
+    iconColor = "text-status-synced";
+  }
 
   return (
     <section
@@ -65,41 +152,76 @@ export function JournalQuickInfo({ entries }: JournalQuickInfoProps) {
           Notebook guide
         </h2>
         <p className="text-sm text-text-secondary">
-          Quick navigation and local synchronization overview.
+          Quick navigation and cloud synchronization overview.
         </p>
       </div>
 
       {/* Sync readiness strip — factual, calm, no decorative widgets */}
       <div className="flex flex-col gap-3 rounded-[10px] border border-border bg-surface p-4 sm:p-5">
-        <div className="flex items-start gap-3">
-          {failedCount > 0 ? (
-            <CloudAlert
-              className="mt-0.5 size-4 shrink-0 text-status-failed"
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="flex min-w-0 flex-1 items-start gap-3">
+            <StatusIcon
+              className={`mt-0.5 size-4 shrink-0 ${iconColor}`}
               aria-hidden="true"
             />
-          ) : (
-            <HardDrive
-              className="mt-0.5 size-4 shrink-0 text-status-synced"
-              aria-hidden="true"
-            />
-          )}
-          <div className="flex min-w-0 flex-1 flex-col gap-1">
-            <p className="text-sm font-medium text-foreground">
-              {failedCount > 0
-                ? `${failedCount} ${failedCount === 1 ? "entry needs" : "entries need"} sync attention`
-                : "All journal entries are safely saved on this device"}
-            </p>
-            <p className="text-sm leading-relaxed text-text-secondary">
-              {localOnlyCount > 0 && `${localOnlyCount} saved locally`}
-              {localOnlyCount > 0 && syncingCount > 0 && " · "}
-              {syncingCount > 0 && `${syncingCount} syncing`}
-              {(localOnlyCount > 0 || syncingCount > 0) && failedCount > 0 && " · "}
-              {failedCount > 0 && `${failedCount} sync failed`}
-              {localOnlyCount === 0 && syncingCount === 0 && failedCount === 0
-                ? "Everything is up to date. Writing continues uninterrupted while offline."
-                : ". Local copies remain intact even when offline."}
-            </p>
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="text-sm font-medium text-foreground">{heading}</p>
+                <SyncStatus status={phase} />
+              </div>
+              <p className="text-sm leading-relaxed text-text-secondary">
+                {detail}
+              </p>
+            </div>
           </div>
+
+          {sync && (
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {phase === "conflict" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => sync.openConflictDialog()}
+                >
+                  Compare &amp; resolve
+                </Button>
+              )}
+
+              {phase === "sync_failed" && sync.isOnline && sync.isAuthenticated && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={sync.isSyncing}
+                  onClick={() => void sync.retryFailed()}
+                >
+                  <RefreshCw data-icon="inline-start" />
+                  Retry sync
+                </Button>
+              )}
+
+              {phase !== "conflict" &&
+                phase !== "sync_failed" &&
+                sync.isOnline &&
+                sync.isAuthenticated && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={sync.isSyncing}
+                    onClick={() => void sync.syncNow()}
+                  >
+                    <RefreshCw
+                      data-icon="inline-start"
+                      className={
+                        sync.isSyncing ? "motion-safe:animate-spin" : undefined
+                      }
+                    />
+                    {sync.isSyncing ? "Syncing…" : "Sync now"}
+                  </Button>
+                )}
+            </div>
+          )}
         </div>
 
         <Separator />

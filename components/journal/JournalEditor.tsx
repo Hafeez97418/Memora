@@ -6,7 +6,7 @@ import { useRouter } from "next/navigation";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import { ArrowLeft, Calendar, Plus, X } from "lucide-react";
+import { AlertTriangle, ArrowLeft, Calendar, Plus, X } from "lucide-react";
 import type {
   EntryVisibility,
   LocalEntryAttachment,
@@ -41,8 +41,10 @@ import { EntryAttachments } from "./EntryAttachments";
 import { EntryTitleInput } from "./EntryTitleInput";
 import { ImageUploader } from "./ImageUploader";
 import { SaveIndicator } from "./SaveIndicator";
+import { SyncStatus } from "./SyncStatus";
 import { DeleteEntryDialog } from "./DeleteEntryDialog";
 import { VisibilitySelector } from "@/components/security/VisibilitySelector";
+import { useOptionalSync } from "@/components/sync/SyncProvider";
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -74,6 +76,7 @@ export function JournalEditor({
 }: JournalEditorProps) {
   const router = useRouter();
   const hydrated = useHydrated();
+  const sync = useOptionalSync();
   const todayIso = hydrated ? getTodayIsoDate() : "";
 
   // Stable client-side UUID generated lazily on first client write (avoids SSR crypto prerender errors)
@@ -587,6 +590,16 @@ export function JournalEditor({
             onRetry={() => void persistSnapshotNow(true)}
           />
 
+          {isPersisted && initialEntry?.sync_state && (
+            <SyncStatus
+              status={
+                sync && !sync.isOnline && initialEntry.sync_state !== "synced"
+                  ? "offline"
+                  : initialEntry.sync_state
+              }
+            />
+          )}
+
           {isPersisted && (
             <DeleteEntryDialog
               entryTitle={title}
@@ -597,6 +610,38 @@ export function JournalEditor({
           )}
         </div>
       </div>
+
+      {initialEntry?.id &&
+        sync?.conflicts.some((c) => c.entry_id === initialEntry.id) && (
+          <div
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-status-pending/30 bg-status-pending-soft px-4 py-3 text-sm text-foreground"
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-2.5">
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0 text-status-pending"
+                aria-hidden="true"
+              />
+              <div className="flex flex-col gap-0.5">
+                <p className="font-medium text-foreground">
+                  This entry changed on another device
+                </p>
+                <p className="text-xs leading-relaxed text-text-secondary">
+                  Both your local copy and the cloud copy have been preserved.
+                  Compare versions to choose what to keep.
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => sync.openConflictDialog(initialEntry.id)}
+            >
+              Compare &amp; resolve
+            </Button>
+          </div>
+        )}
 
       {saveError && saveStatus === "save_failed" && (
         <div

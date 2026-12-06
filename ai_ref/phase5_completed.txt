@@ -1,0 +1,184 @@
+# Memora — Phase 5: Database & Backend Implementation Report
+
+Status: Completed (T20, T21, T22, T23; T19 Neon PostgreSQL reused as pre-configured)
+
+---
+
+## 1. Files Created
+
+### Drizzle ORM & Database Configuration
+- `drizzle.config.ts` — Drizzle Kit PostgreSQL configuration reading `DATABASE_URL_UNPOOLED || DATABASE_URL` (auto-loading `.env.local` locally via `process.loadEnvFile`).
+- `lib/db/index.ts` — Centralized `server-only` Neon Serverless Pool + Drizzle ORM client (`drizzle-orm/neon-serverless`) cached on `globalThis` with full interactive SQL transaction support.
+- `lib/db/migrate.ts` — Standalone controlled migration runner using `drizzle-orm/neon-serverless/migrator`.
+- `drizzle/0000_init_memora_core_schema.sql` — Initial controlled SQL migration creating the seven Memora tables, enum, foreign keys, check constraints, and indexes while safely reconciling the pre-existing `public.users` table.
+- `drizzle/meta/_journal.json` & `drizzle/meta/0000_snapshot.json` — Drizzle migration journal and schema snapshot.
+
+### Seven PostgreSQL Table Schemas & Relations
+- `lib/db/schema/users.ts` — `users` table.
+- `lib/db/schema/timelines.ts` — `timelines` table.
+- `lib/db/schema/timeline-members.ts` — `timeline_role` enum & `timeline_members` table.
+- `lib/db/schema/entries.ts` — `entries` table.
+- `lib/db/schema/entry-attachments.ts` — `entry_attachments` table.
+- `lib/db/schema/tags.ts` — `tags` table.
+- `lib/db/schema/entry-tags.ts` — `entry_tags` join table.
+- `lib/db/schema/relations.ts` — Drizzle relational definitions across all seven tables.
+- `lib/db/schema/index.ts` — Schema barrel export.
+
+### Services, Validation & Authorization
+- `lib/services/personal-timeline.ts` — Idempotent, concurrent-safe user upsert (`upsertMemoraUser`), transactional personal timeline initialization (`ensurePersonalTimeline`), and combined helper (`ensureUserAndPersonalTimeline`).
+- `lib/validation/common.ts` — Shared Zod primitives (`uuidSchema`, `isoDateSchema`, `timelineRoleSchema`, `latitudeSchema`, `longitudeSchema`, `paginationQuerySchema`), `ValidationError`, `validateWithSchema`, `parseJsonBody`, and `parseSearchParams`.
+- `lib/validation/timelines.ts` — Timeline creation/update, timeline ID param, and membership role schemas.
+- `lib/validation/entries.ts` — Entry creation/update, location coordinate pair validation, entry ID param, and entry listing query schemas.
+- `lib/validation/attachments.ts` — Cloud attachment metadata validation schemas (metadata only, no binaries).
+- `lib/validation/tags.ts` — Case-normalized tag creation/update and entry-tag association schemas.
+- `lib/validation/index.ts` — Validation barrel export.
+- `lib/auth/timeline-access.ts` — Pure server-only Drizzle timeline/entry authorization helpers (`AuthorizationError`, `getTimelineMembership`, `requireTimelineMemberForUser`, `requireTimelineRoleForUser`, `canViewTimeline`, `canCreateEntry`, `canManageTimeline`, `canEditEntry`, `canDeleteEntry`, `requireEntryAccessForUser`).
+- `lib/auth/authorization.ts` — Auth.js session-integrated authorization layer (`getAuthenticatedUser`, `requireAuthenticatedAccount`, `requireTimelineMember`, `requireTimelineRole`, `requireEntryAccess`, `apiErrorResponse`).
+
+### Protected Foundation API Route Handlers
+- `app/api/timelines/route.ts` — `GET` (user's active timelines) & `POST` (create shared timeline + owner membership in transaction).
+- `app/api/timelines/[timelineId]/route.ts` — `GET` (active member) & `PATCH` (owner only; `is_personal` immutable).
+- `app/api/timelines/[timelineId]/entries/route.ts` — `GET` (paginated/date-filtered active entries for members) & `POST` (owner/contributor entry creation with user-owned tag verification).
+- `app/api/entries/[entryId]/route.ts` — `GET` (member view + user-scoped tags), `PATCH` (owner or own contributor edit), & `DELETE` (soft-delete entry & attachments via `deleted_at`).
+- `app/api/tags/route.ts` — `GET` & `POST` (user-scoped case-normalized tags).
+
+### Automated Tests
+- `tests/validation.test.ts` — Unit tests for all Zod validation schemas.
+- `tests/database-and-authz.test.ts` — Live Neon PostgreSQL integration tests for schema, constraints, concurrent personal timeline initialization, and role-based authorization.
+
+---
+
+## 2. Files Modified
+
+- `package.json` & `bun.lock` — Installed `drizzle-kit` (devDependency) and `server-only` (dependency); added scripts `db:generate`, `db:migrate`, `db:check`, `db:studio`, `test:unit`, and `test:db`.
+- `app/api/auth/me/route.ts` — Connected to `requireAuthenticatedAccount()` so authenticated callers receive their canonical PostgreSQL UUID user profile and `personalTimelineId` (and `401` when unauthenticated).
+- `.env.example` — Documented `DATABASE_URL` and `DATABASE_URL_UNPOOLED` alongside existing Auth.js variables without any secret values.
+
+---
+
+## 3. Drizzle and Neon Configuration Completed
+
+- Driver: `@neondatabase/serverless` `Pool` paired with `drizzle-orm/neon-serverless`. Chosen over HTTP-only `neon-http` because interactive SQL transactions (`db.transaction(...)`) are required for atomic personal timeline + owner membership creation and multi-table mutations.
+- Server-only isolation: `lib/db/index.ts` imports `"server-only"` so Next.js fails the build if any client bundle attempts to import database code.
+- Connection reuse: Pool and Drizzle instances are cached on `globalThis` to avoid creating a new connection pool per query.
+- Local & deployment migration workflow:
+  - Generate migrations after schema changes: `bun run db:generate --name <migration_name>`
+  - Check migration journal/snapshot consistency: `bun run db:check`
+  - Apply pending migrations locally or during CI/CD deployment: `bun run db:migrate` (uses `DATABASE_URL_UNPOOLED` when available, falling back to `DATABASE_URL`).
+
+---
+
+## 4. The Seven PostgreSQL Tables & Relationships
+
+1. **`users`** (`id` UUID PK, `email` unique + `lower(email)` unique index, `display_name`, `avatar_url`, `created_at`, `updated_at`).
+2. **`timelines`** (`id` UUID PK, `owner_id` FK -> `users.id` RESTRICT, `title`, `is_personal` default `false`, `created_at`, `updated_at`, `deleted_at`). Partial unique index `timelines_one_active_personal_per_owner_uidx` enforces at most one active personal timeline per owner (`WHERE is_personal = true AND deleted_at IS NULL`).
+3. **`timeline_members`** (`id` UUID PK, `timeline_id` FK -> `timelines.id` RESTRICT, `user_id` FK -> `users.id` RESTRICT, `role` enum `('owner', 'contributor', 'viewer')`, `joined_at`, `deleted_at`). Partial unique index `timeline_members_active_unique_uidx` prevents duplicate active memberships (`WHERE deleted_at IS NULL`) while preserving revoked audit rows.
+4. **`entries`** (`id` UUID PK, `timeline_id` FK -> `timelines.id` RESTRICT, `author_id` FK -> `users.id` RESTRICT, `title` NOT NULL default `''`, `body_markdown` NOT NULL default `''`, `entry_date` DATE, `location_name`, `latitude` numeric(9,6), `longitude` numeric(9,6), `version` int default 1, `created_at`, `updated_at`, `deleted_at`). Indexes on `(timeline_id, entry_date)`, `(timeline_id, updated_at)`, `(author_id)`; CHECK constraints enforce `version >= 1`, `-90 <= latitude <= 90`, `-180 <= longitude <= 180`.
+5. **`entry_attachments`** (`id` UUID PK, `entry_id` FK -> `entries.id` RESTRICT, `cloudinary_public_id` nullable, `cloudinary_secure_url` nullable, `mime_type`, `width`, `height`, `file_size_bytes`, `sort_order` default 0, `created_at`, `deleted_at`). Index on `(entry_id, sort_order)`; CHECK constraints enforce positive dimensions and non-negative size/sort order. Never stores image binaries.
+6. **`tags`** (`id` UUID PK, `user_id` FK -> `users.id` CASCADE, `name`, `created_at`, `updated_at`). Unique index `tags_user_name_lower_uidx` on `(user_id, lower(name))` enforces case-insensitive uniqueness per user.
+7. **`entry_tags`** (`entry_id` FK -> `entries.id` CASCADE, `tag_id` FK -> `tags.id` CASCADE, `created_at`). Composite primary key `(entry_id, tag_id)` + index on `(tag_id)`.
+
+### Deliberate Sync & Local-vs-Cloud Schema Notes
+- Soft-delete tombstones (`deleted_at`) are implemented on replicated domain tables (`timelines`, `timeline_members`, `entries`, `entry_attachments`). `entry_tags` is a pure association table (hard-deleted on untag, cascade-deleted only if parent entry/tag is hard-removed), and `tags` uses `created_at`/`updated_at` with per-user uniqueness.
+- Differences between browser Dexie (`memora_local_db`) and PostgreSQL:
+  - Dexie stores Tiptap `body_json`, local `visibility` (`"private"` / `"shared"`), `sync_state`, compressed `local_blob` (`Blob`), and 300px `local_thumb_data_url` plus local `security` (PIN/passphrase verifier) and `meta` stores.
+  - PostgreSQL stores canonical `body_markdown`, `timeline_id` (`is_personal = true` for private personal journals), `author_id`, and nullable Cloudinary metadata (`cloudinary_public_id`, `cloudinary_secure_url`), sharing identical client-generated UUIDs (`id`) and `YYYY-MM-DD` `entry_date` strings for Phase 6 sync compatibility.
+
+---
+
+## 5. Migrations Generated and Applied
+
+- Inspected the live Neon PostgreSQL database prior to migrating and found a pre-existing `public.users` table (1 existing row with legacy `name` and `password` columns) plus existing `neon_auth` schema tables and starter tables.
+- Generated `drizzle/0000_init_memora_core_schema.sql` and reconciled `public.users` safely (`CREATE TABLE IF NOT EXISTS`, `ADD COLUMN IF NOT EXISTS` for `display_name`, `avatar_url`, `created_at`, `updated_at`, backfill of `display_name` from legacy `name`, and `DROP NOT NULL` on legacy `name`/`password` columns) without dropping any table or losing existing records.
+- Verified with `bun run db:check` (passed) and applied to Neon with `bun run db:migrate` (passed). Re-ran `bun run db:migrate` to confirm full idempotency (passed as a clean no-op).
+
+---
+
+## 6. Auth.js Compatibility Status
+
+- Existing Auth.js v5 configuration (`lib/auth/auth.ts`, `app/api/auth/[...nextauth]/route.tsx`, `proxy.ts`) remains intact and uses JWT sessions (so no extra Auth.js adapter tables were required in `public`).
+- `getAuthenticatedUser()` bridges the verified Auth.js Google session (`session.user.email`) to the canonical Memora PostgreSQL `users.id` UUID via `upsertMemoraUser()` and idempotently initializes the user's personal timeline.
+- `proxy.ts` remains lightweight and edge-safe with zero database calls on static assets or normal navigation.
+
+---
+
+## 7. Personal Timeline Initialization Behavior
+
+- `ensurePersonalTimeline(userId)` runs inside a single PostgreSQL transaction:
+  1. Attempts `INSERT INTO timelines (owner_id, title, is_personal) VALUES (userId, 'My Journal', true) ON CONFLICT DO NOTHING RETURNING *`.
+  2. On conflict (repeat call or concurrent login race), selects the existing active personal timeline.
+  3. Attempts `INSERT INTO timeline_members (timeline_id, user_id, role) VALUES (timeline.id, userId, 'owner') ON CONFLICT DO NOTHING RETURNING *` and guarantees an active `owner` membership.
+- Backed by database partial unique indexes (`timelines_one_active_personal_per_owner_uidx` and `timeline_members_active_unique_uidx`), making duplicate personal timelines or duplicate active owner memberships impossible even under concurrent first-login requests.
+- Never runs for unauthenticated requests (`requireAuthenticatedAccount()` rejects with `401` first).
+
+---
+
+## 8. Zod Schemas Created
+
+- `uuidSchema`, `isoDateSchema`, `timelineRoleSchema`, `latitudeSchema`, `longitudeSchema`, `paginationQuerySchema`
+- `createTimelineSchema`, `updateTimelineSchema` (`.strict()` rejects `isPersonal`/`ownerId` tampering), `timelineIdParamSchema`, `timelineMembershipInputSchema`, `updateTimelineMemberRoleSchema`
+- `entryLocationSchema`, `createEntrySchema`, `updateEntrySchema` (`.strict()` rejects `authorId`/`timelineId` tampering and validates paired coordinates), `entryIdParamSchema`, `listEntriesQuerySchema`
+- `attachmentMimeTypeSchema`, `attachmentMetadataSchema`, `attachmentIdParamSchema`
+- `normalizeTagName`, `tagNameSchema`, `createTagSchema`, `updateTagSchema`, `tagIdParamSchema`, `entryTagAssociationSchema`
+- Consistent `ValidationError` -> `400` structured `{ error: { code, message, issues } }` JSON output via `apiErrorResponse()`.
+
+---
+
+## 9. Authorization Helpers and Role Rules Implemented
+
+- Helpers in `lib/auth/timeline-access.ts` and `lib/auth/authorization.ts`:
+  - `getAuthenticatedUser()`, `requireAuthenticatedAccount()`
+  - `getTimelineMembership(timelineId, userId)`
+  - `requireTimelineMember(timelineId)` / `requireTimelineMemberForUser(timelineId, userId)`
+  - `requireTimelineRole(timelineId, allowedRoles)` / `requireTimelineRoleForUser(timelineId, allowedRoles, userId)`
+  - `canViewTimeline(timelineId, userId)`, `canCreateEntry(timelineId, userId)`, `canManageTimeline(timelineId, userId)`
+  - `canEditEntry(entryId, userId)`, `canDeleteEntry(entryId, userId)`, `requireEntryAccess(entryId, action)`
+- Enforced rules:
+  - **Owner**: View, create, edit/delete timeline entries, manage timeline settings/membership.
+  - **Contributor**: View, create entries, edit/delete **only their own entries** (`entry.authorId === userId`); denied (`403`) from editing others' entries or managing timeline settings/membership.
+  - **Viewer**: Read-only; denied (`403`) from all mutations.
+  - **Revoked member** (`timeline_members.deleted_at IS NOT NULL`) or **non-member** or **unknown UUID**: Denied (`404` to avoid private timeline UUID enumeration). Revoking membership never deletes authored journal entries.
+  - **Personal timeline privacy**: Even if a stray non-owner membership existed, `getTimelineMembership` explicitly rejects any access to a `is_personal = true` timeline unless `timeline.ownerId === userId && membership.role === "owner"`.
+
+---
+
+## 10. Tests Executed and Results
+
+1. **Zod Validation Unit Suite** (`bun run test:unit` -> `tests/validation.test.ts`):
+   - **7 pass, 0 fail** — Verified UUID validation, role enums, strict timeline spoofing rejection, entry lat/lng ranges and paired coordinates, invalid calendar dates, empty update rejection, attachment metadata & HTTPS checks, case-normalized tags, and pagination.
+2. **Live Neon Database & Authorization Integration Suite** (`bun run test:db` -> `tests/database-and-authz.test.ts`):
+   - **5 pass, 0 fail** — Verified all 7 tables in live Neon `public` schema, 4-way concurrent + repeated personal timeline initialization producing exactly 1 timeline & 1 owner membership, FK/unique/CHECK constraint rejections, personal timeline privacy & non-leaking `404` on unknown/unauthorized UUIDs, and Owner/Contributor/Viewer/Revoked member permissions + preservation of entries on membership revocation. All temporary test rows were cleaned up in `after`.
+3. **Migration Idempotency** (`bun run db:check` & re-running `bun run db:migrate`):
+   - **Passed** cleanly with zero errors.
+4. **Live HTTP Auth Guard & Secret Leak Check** (against production `next start`):
+   - All 12 unauthenticated requests across `/api/auth/me`, `/api/timelines`, `/api/timelines/:id`, `/api/timelines/:id/entries`, `/api/entries/:id`, and `/api/tags` returned **`401 Unauthorized`**.
+   - Confirmed `DATABASE_URL` does not appear in rendered `/dashboard` or `/login` HTML (`dbUrlLeaked: false`).
+5. **Phase 2–4 Browser & Offline Regression Suite** (Playwright against production `next start`):
+   - **Passed (0 page errors)** — Verified `/login`, Google OAuth redirect initiation, Dexie v1->v2 privacy migration, `Private — Only Me` editor defaults, 6-digit PIN & passphrase lock, progressive throttling, DOM concealment while locked, and full offline reload/unlock/persistence.
+
+---
+
+## 11. TypeScript, Lint, and Production Build Results
+
+- `bunx next typegen && bunx tsc --noEmit` — **Passed (0 errors)**.
+- `bun run lint` — **Passed (0 errors, 0 warnings)**.
+- `bun run build` — **Passed** (all 17 routes + `Proxy` built cleanly with Next.js 16.5 Turbopack, Cache Components, and Partial Prefetching).
+
+---
+
+## 12. Environment Variables Required
+
+Defined in `.env.example` (never committed with real values):
+- `DATABASE_URL` — Pooled Neon PostgreSQL connection string (server-only runtime queries).
+- `DATABASE_URL_UNPOOLED` — Direct Neon PostgreSQL connection string (used by Drizzle Kit & migrations; falls back to `DATABASE_URL`).
+- `AUTH_SECRET` — Auth.js v5 session encryption secret.
+- `AUTH_GOOGLE_ID` — Google OAuth 2.0 Client ID.
+- `AUTH_GOOGLE_SECRET` — Google OAuth 2.0 Client Secret.
+
+---
+
+## 13. Remaining Notes & Deferred Scope
+
+- **Pre-existing non-Memora tables in Neon**: The existing Neon database contains `neon_auth.*` tables and starter tables (`comments`, `customers`, `invoices`, `playing_with_neon`, `revenue`) plus legacy `name`/`password` columns on `public.users`. These were intentionally left untouched so no existing data was dropped or reset.
+- **Security limitation**: Server-side PostgreSQL access control protects multi-user API access, not end-to-end encryption of database contents at rest.
+- **Intentionally deferred to later phases**: Push/pull sync engine and conflict resolution (Phase 6), Cloudinary signed uploads and media deletion (Phase 7), offline MiniSearch/ZIP export (Phase 8), and shared timeline invitation links / collaboration UI (Phase 9).

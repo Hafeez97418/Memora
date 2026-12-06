@@ -1,0 +1,504 @@
+# Memora — Phase 5: Database & Backend Implementation
+
+You are working on **Memora**, an offline-first collaborative journaling web application built with Next.js App Router, TypeScript, Dexie.js, Neon PostgreSQL, Drizzle ORM, Auth.js, and Cloudinary.
+
+Your task is to complete **Phase 5: Database & Backend**.
+
+## Phase objectives
+
+- T19 — Neon PostgreSQL setup: **Already completed. Do not redo it.**
+- T20 — Configure Drizzle ORM.
+- T21 — Create the seven PostgreSQL tables.
+- T22 — Add API validation using Zod.
+- T23 — Implement timeline access control.
+
+## 1. Inspect the existing project before changing anything
+
+Start by inspecting:
+
+- The complete folder structure.
+- `package.json` and installed dependencies.
+- Existing Auth.js configuration and session types.
+- Existing Neon connection and environment variables.
+- Existing Dexie database and its schemas from Phase 3.
+- Existing entry, attachment, tag, and timeline-related TypeScript types.
+- Existing Phase 4 privacy and authentication implementation.
+- Any existing database migrations or Drizzle configuration.
+
+**Important constraints:**
+
+1. T19 is already completed. Reuse the existing Neon database and connection configuration.
+2. Do not replace, duplicate, or break the existing Auth.js setup.
+3. Preserve all completed Phase 2, Phase 3, and Phase 4 functionality.
+4. Do not introduce a second database connection system.
+5. Do not rewrite working frontend components unnecessarily.
+6. Reuse existing types and utilities where appropriate.
+7. Do not invent credentials or expose secrets.
+
+Before implementation, briefly report the existing architecture and the changes you intend to make.
+
+## 2. T20 — Configure Drizzle ORM
+
+Configure Drizzle ORM to work with the existing Neon PostgreSQL database.
+
+Requirements:
+
+- Use a Neon-compatible serverless PostgreSQL driver appropriate for the existing deployment environment.
+- Configure Drizzle with PostgreSQL schema definitions.
+- Create a centralized server-only database connection module.
+- Configure `drizzle.config.ts`.
+- Configure migration generation and execution scripts.
+- Keep database credentials server-side.
+- Never expose `DATABASE_URL` to client-side code.
+- Avoid creating a new database connection for every query unnecessarily.
+- Use environment variables already present in the project.
+
+Suggested structure (adapt to the existing project rather than forcing this structure):
+
+- `lib/db/index.ts`
+- `lib/db/schema/`
+- `lib/db/schema/users.ts`
+- `lib/db/schema/timelines.ts`
+- `lib/db/schema/timeline-members.ts`
+- `lib/db/schema/entries.ts`
+- `lib/db/schema/entry-attachments.ts`
+- `lib/db/schema/tags.ts`
+- `lib/db/schema/entry-tags.ts`
+- `drizzle.config.ts`
+- `drizzle/`
+
+Add appropriate npm or Bun scripts for:
+
+- Generating migrations.
+- Running migrations.
+- Checking migration status or schema consistency, if supported by the chosen workflow.
+
+## 3. T21 — Create the seven database tables
+
+Implement the following seven tables from the product specification.
+
+Use PostgreSQL UUID primary keys, appropriate foreign keys, timestamps, indexes, unique constraints, and deletion behavior.
+
+### Table 1: USERS
+
+Purpose: Store core user profile and identity attributes.
+
+Fields:
+
+- `id` — UUID, primary key.
+- `email` — required, unique.
+- `display_name` — nullable.
+- `avatar_url` — nullable.
+- `created_at` — timestamp.
+- `updated_at` — timestamp.
+
+Important: Inspect the existing Auth.js adapter and user model first. Ensure the Drizzle schema is compatible with the existing authentication configuration. Do not create a competing user identity system or break OAuth account/session persistence.
+
+If Auth.js requires additional tables such as accounts or sessions, preserve or implement those adapter-required tables as necessary. Clearly distinguish adapter-required tables from the seven Memora domain tables.
+
+### Table 2: TIMELINES
+
+Purpose: Represent both personal journals and shared collaborative spaces.
+
+Fields:
+
+- `id` — UUID, primary key.
+- `owner_id` — UUID, foreign key referencing USERS.
+- `title` — required.
+- `is_personal` — boolean, default false.
+- `created_at`.
+- `updated_at`.
+- `deleted_at` — nullable timestamp.
+
+Rules:
+
+- A personal journal is a timeline with `is_personal = true`.
+- Each user should receive a personal timeline.
+- Personal timelines must not accidentally become accessible to other users.
+- Shared timelines have `is_personal = false`.
+
+### Table 3: TIMELINE_MEMBERS
+
+Purpose: Control membership and permissions for each timeline.
+
+Fields:
+
+- `id` — UUID, primary key.
+- `timeline_id` — foreign key referencing TIMELINES.
+- `user_id` — foreign key referencing USERS.
+- `role` — enum or constrained text: `owner`, `contributor`, `viewer`.
+- `joined_at` — timestamp.
+- `deleted_at` — nullable timestamp.
+
+Rules:
+
+- A user should not have duplicate active membership in the same timeline.
+- The timeline owner must have an active owner membership.
+- A revoked member must no longer have access.
+- Use appropriate unique constraints and indexes.
+
+### Table 4: ENTRIES
+
+Purpose: Store journal entry content.
+
+Fields:
+
+- `id` — UUID, primary key.
+- `timeline_id` — foreign key referencing TIMELINES.
+- `author_id` — foreign key referencing USERS.
+- `title` — required, with a sensible empty/default handling strategy compatible with the editor.
+- `body_markdown` — text.
+- `entry_date` — timestamp or date, chosen consistently with the existing application.
+- `location_name` — nullable.
+- `latitude` — nullable numeric.
+- `longitude` — nullable numeric.
+- `version` — integer, default 1.
+- `created_at`.
+- `updated_at`.
+- `deleted_at` — nullable timestamp.
+
+Rules:
+
+- Entries belong to a timeline.
+- The author must be an authenticated user.
+- Preserve the existing offline-first entry ID strategy where possible.
+- Do not overwrite existing local Dexie records or change their IDs.
+- Add indexes for timeline/date queries and other likely access patterns.
+
+### Table 5: ENTRY_ATTACHMENTS
+
+Purpose: Store metadata for Cloudinary assets attached to entries.
+
+Fields:
+
+- `id` — UUID, primary key.
+- `entry_id` — foreign key referencing ENTRIES.
+- `cloudinary_public_id` — nullable until uploaded.
+- `cloudinary_secure_url` — nullable until uploaded.
+- `mime_type`.
+- `width`.
+- `height`.
+- `file_size_bytes`.
+- `sort_order`.
+- `created_at`.
+- `deleted_at` — nullable timestamp.
+
+Important:
+
+- Do not store image binaries in PostgreSQL.
+- Local `Blob` data and local thumbnails remain in Dexie.
+- Preserve compatibility with the existing attachment model.
+- Do not implement Cloudinary uploads in this phase.
+
+### Table 6: TAGS
+
+Purpose: Store user-scoped organizational labels.
+
+Fields:
+
+- `id` — UUID, primary key.
+- `user_id` — foreign key referencing USERS.
+- `name` — required.
+- Add timestamps if useful and consistent with the existing data model.
+
+Rules:
+
+- Tags belong to individual users.
+- Tags remain user-scoped, including when associated with entries in shared timelines.
+- Prevent duplicate tag names for the same user, using a consistent case-normalization strategy.
+
+### Table 7: ENTRY_TAGS
+
+Purpose: Connect entries and tags using a many-to-many relationship.
+
+Fields:
+
+- `entry_id` — foreign key referencing ENTRIES.
+- `tag_id` — foreign key referencing TAGS.
+- Composite primary key: (`entry_id`, `tag_id`).
+
+Ensure the relationship constraints prevent invalid or duplicate associations.
+
+### Database relationship requirements
+
+Implement these relationships:
+
+- One USER owns many TIMELINES.
+- One USER authors many ENTRIES.
+- USERS and TIMELINES connect through TIMELINE_MEMBERS.
+- One TIMELINE contains many ENTRIES.
+- One ENTRY has many ENTRY_ATTACHMENTS.
+- ENTRIES and TAGS connect through ENTRY_TAGS.
+
+Use sensible indexes and foreign-key deletion policies. Prefer soft deletion for replicated/domain records where the specification requires `deleted_at`. Do not cascade-delete journal content merely because a membership is revoked.
+
+### Sync compatibility
+
+The specification uses sync and tombstone metadata such as `version`, `updated_at`, and `deleted_at` across replicated records.
+
+Implement the fields where appropriate to the existing schema and document any deliberate exceptions, especially for join tables and user-scoped tags.
+
+Do not build the actual sync engine in this phase.
+
+## 4. Migrations and existing data
+
+Generate proper Drizzle migrations and apply them to the existing Neon database.
+
+Requirements:
+
+- Do not drop existing tables or reset the database.
+- Do not use destructive schema pushes as a substitute for controlled migrations.
+- Inspect the live schema before applying changes.
+- Make migrations repeatable and safe for the current development environment.
+- Preserve existing Auth.js tables and user records.
+- Document how to run migrations locally and in deployment.
+
+If the database already contains some of these tables, reconcile the existing schema instead of creating duplicates.
+
+## 5. Personal timeline initialization
+
+Implement a reliable server-side mechanism to ensure every authenticated user has a personal timeline.
+
+Requirements:
+
+- On first authenticated use, create a personal timeline if one does not already exist.
+- Add the user as an active `owner` in TIMELINE_MEMBERS.
+- Use a database transaction so timeline and membership creation cannot become inconsistent.
+- Make the operation idempotent: repeated requests must not create duplicate personal timelines or owner memberships.
+- Handle concurrent first-login requests safely using database constraints and appropriate transaction logic.
+- Do not create personal timelines for unauthenticated users.
+
+## 6. T22 — API validation using Zod
+
+Create reusable Zod validation schemas for backend inputs.
+
+Use a shared location for schemas, adapting to the current project structure.
+
+At minimum, implement validation for:
+
+- Timeline creation and updates.
+- Timeline membership identifiers and role values.
+- Entry creation and updates.
+- Entry metadata and location fields.
+- Attachment metadata.
+- Tag creation and updates.
+- Entry-tag associations.
+- UUID identifiers.
+- Pagination parameters where applicable.
+
+Requirements:
+
+- Validate request bodies, route parameters, and query parameters on the server.
+- Validate enum values such as `owner`, `contributor`, and `viewer`.
+- Validate latitude and longitude ranges.
+- Validate string lengths and required fields.
+- Reject malformed UUIDs and invalid data.
+- Avoid trusting client-provided `user_id`, `author_id`, or ownership information.
+- Derive the authenticated user identity from the server-side Auth.js session.
+- Return consistent, structured validation errors.
+- Infer TypeScript types from Zod schemas wherever practical.
+
+Do not duplicate validation logic across route handlers.
+
+## 7. T23 — Implement timeline access control
+
+This is a critical security requirement.
+
+Implement reusable server-side authorization helpers for timeline access.
+
+Suggested helpers:
+
+- `getAuthenticatedUser()`
+- `getTimelineMembership(timelineId, userId)`
+- `requireTimelineMember(timelineId)`
+- `requireTimelineRole(timelineId, allowedRoles)`
+- `canViewTimeline(timelineId, userId)`
+- `canCreateEntry(timelineId, userId)`
+- `canEditEntry(entryId, userId)`
+- `canManageTimeline(timelineId, userId)`
+
+Adapt naming to the existing architecture.
+
+### Role permissions
+
+**Owner**
+- View timeline and its entries.
+- Create entries.
+- Edit entries.
+- Manage timeline membership and roles.
+- Manage timeline settings.
+
+**Contributor**
+- View timeline and its entries.
+- Create entries.
+- Edit their own entries.
+- Cannot manage membership or owner settings.
+
+**Viewer**
+- View timeline and its entries.
+- Cannot create, edit, or delete entries.
+- Cannot manage membership.
+
+### Authorization rules
+
+1. Every server-side data operation must verify the authenticated user's access.
+2. Never trust a user ID sent from the browser to determine authorization.
+3. Never rely only on client-side UI hiding.
+4. Check that timeline membership is active (`deleted_at IS NULL`).
+5. Check that the timeline itself is active.
+6. Check entry ownership and timeline membership when editing an entry.
+7. Contributors must not edit another contributor's entries unless the specification or a later explicit permission model allows it.
+8. Viewers must never mutate timeline data.
+9. Only owners can manage timeline membership.
+10. Return appropriate `401`, `403`, and `404` responses without leaking private timeline data.
+11. Deny access by default when membership or permission checks fail.
+
+Use transactions where multiple database operations must remain consistent.
+
+### Personal timeline privacy
+
+A personal timeline must remain private to its owner.
+
+- Only its owner may access it.
+- Do not allow another user to gain access by guessing a timeline UUID.
+- Do not treat possession of an ID as authorization.
+- Do not allow a personal timeline to be converted into a shared timeline through an unprotected update.
+
+## 8. Backend structure and route-handler conventions
+
+Create reusable server-side services and authorization utilities that future API routes can use.
+
+Follow the Next.js App Router conventions already present in the repository.
+
+The specification later expects API endpoints such as:
+
+- `POST /api/v1/sync/push`
+- `GET /api/v1/sync/pull`
+- `POST /api/v1/cloudinary/sign`
+- `DELETE /api/v1/media/:id`
+- Timeline invite and membership endpoints.
+
+**Do not implement these future sync, Cloudinary, or invitation workflows in Phase 5.**
+
+Instead, build the database, validation, and authorization foundation they will depend on.
+
+Any route handlers created during this phase must use the shared Zod schemas, server-side session identity, and authorization helpers.
+
+## 9. Offline-first compatibility
+
+Memora is an offline-first application. PostgreSQL is the cloud database, but Dexie remains the primary read/write authority for the browser UI.
+
+Therefore:
+
+- Do not replace Dexie with direct database reads from client components.
+- Do not make the editor depend on an active network connection.
+- Do not remove existing local entry creation or editing.
+- Preserve stable IDs between local records and future cloud records.
+- Keep cloud-specific fields nullable where uploads or synchronization have not occurred.
+- Do not implement push/pull synchronization yet.
+- Document any differences between the local Dexie schema and PostgreSQL schema.
+
+## 10. Security requirements
+
+- Keep Neon credentials and database access server-only.
+- Never expose secrets in browser bundles.
+- Never trust client-supplied ownership or author IDs.
+- Use parameterized Drizzle queries.
+- Validate all untrusted input.
+- Enforce authorization before database mutations and private data reads.
+- Avoid returning sensitive user or membership information unnecessarily.
+- Do not log journal body content, credentials, or sensitive session data.
+- Do not claim that database access control provides end-to-end encryption.
+
+## 11. Testing and verification
+
+Add meaningful tests for the database and access-control layer.
+
+At minimum, verify:
+
+### Database
+- All seven tables exist.
+- Foreign keys and unique constraints work.
+- Invalid references are rejected.
+- Migration can run against the configured Neon database.
+- Existing Auth.js functionality remains intact.
+
+### Personal timeline
+- A first-time user gets exactly one personal timeline.
+- The user is added as its owner.
+- Repeated initialization does not create duplicates.
+- Concurrent initialization does not create duplicate records.
+
+### Authorization
+- Unauthenticated requests are rejected.
+- A user can access their own personal timeline.
+- A different user cannot access that personal timeline.
+- An active owner has owner permissions.
+- A contributor can create entries and edit their own entries.
+- A contributor cannot edit another user's entry.
+- A viewer can read but cannot mutate.
+- A revoked member cannot access the timeline.
+- An unknown timeline ID does not reveal private data.
+
+### Validation
+- Invalid UUIDs are rejected.
+- Invalid role values are rejected.
+- Invalid latitude/longitude values are rejected.
+- Missing required fields are rejected.
+- Valid payloads pass validation.
+
+### Regression
+- Existing login/logout still works.
+- Existing dashboard and journal routes still work.
+- Existing Dexie local create/edit behavior still works.
+- Phase 2 responsive layouts remain intact.
+- Phase 3 local persistence remains intact.
+- Phase 4 PIN lock and privacy defaults remain intact.
+
+Run the available project checks:
+
+- TypeScript type checking.
+- ESLint.
+- Production build.
+- Relevant automated tests.
+
+Fix errors caused by your changes. Do not hide errors by weakening TypeScript or disabling lint rules.
+
+## 12. Explicitly out of scope
+
+Do not implement:
+
+- Push/pull sync engine.
+- Conflict resolution.
+- Cloudinary signed uploads.
+- Cloudinary deletion.
+- Timeline invitation links.
+- Email invitations.
+- Collaboration UI.
+- New authentication providers.
+- End-to-end encryption.
+- Rewriting the existing frontend.
+
+These belong to later phases.
+
+## 13. Final report
+
+When finished, provide a concise but detailed implementation report containing:
+
+1. Files created.
+2. Files modified.
+3. Drizzle and Neon configuration completed.
+4. The seven tables and their relationships.
+5. Migrations generated and applied.
+6. Auth.js compatibility status.
+7. Personal timeline initialization behavior.
+8. Zod schemas created.
+9. Authorization helpers and role rules implemented.
+10. Tests executed and their results.
+11. TypeScript, lint, and production build results.
+12. Environment variables required, without revealing their values.
+13. Any unresolved issues or manual steps.
+
+**Do not report a task as completed unless you actually implemented and verified it.**
+
+The goal is to finish Phase 5 without breaking the completed phases and leave Memora with a reliable PostgreSQL data model, validated backend foundation, and secure timeline authorization layer.

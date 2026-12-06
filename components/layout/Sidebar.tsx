@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  HardDrive,
   Lock,
   LogIn,
   LogOut,
@@ -22,6 +21,7 @@ import {
 } from "@/components/ui/tooltip";
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { useAppLock } from "@/components/security/AppLockProvider";
+import { SidebarSyncStrip } from "@/components/sync/SidebarSyncStrip";
 import { MemoraBrand } from "./MemoraBrand";
 import {
   PRIMARY_NAV_ITEMS,
@@ -240,33 +240,10 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
       {/* Bottom local readiness, lock button & user profile */}
       <div className="mt-auto shrink-0">
         {!collapsed && (
-          <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
-            <span className="inline-flex min-w-0 items-center gap-2">
-              <HardDrive
-                className="size-3.5 shrink-0 text-status-synced"
-                aria-hidden="true"
-              />
-              <span className="truncate">Offline notebook ready</span>
-            </span>
-
-            {lockSummary.enabled && (
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <button
-                      type="button"
-                      onClick={lockNow}
-                      aria-label="Lock notebook now"
-                      className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-text-secondary transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring/40"
-                    />
-                  }
-                >
-                  <Lock className="size-3.5" aria-hidden="true" />
-                </TooltipTrigger>
-                <TooltipContent side="right">Lock notebook</TooltipContent>
-              </Tooltip>
-            )}
-          </div>
+          <SidebarSyncStrip
+            showLockButton={lockSummary.enabled}
+            onLock={lockNow}
+          />
         )}
 
         {collapsed && lockSummary.enabled && (

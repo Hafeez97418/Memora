@@ -12,7 +12,11 @@ import {
   markdownToPlainExcerpt,
   tiptapJsonToMarkdown,
 } from "@/lib/utils/markdown";
-import { ensureDatabaseOpen } from "./database";
+import {
+  enqueueEntryMutationInTx,
+  notifyLocalMutation,
+} from "@/lib/sync/mutation-queue";
+import { ensureDatabaseOpen, type MemoraDatabase } from "./database";
 
 export interface CreateEntryInput {
   id?: string;
@@ -57,6 +61,7 @@ export function normalizeLocalEntry(
     timeline_id: visibility === "shared" ? (entry.timeline_id ?? null) : null,
     timeline_name:
       visibility === "shared" ? (entry.timeline_name ?? null) : null,
+    server_version: entry.server_version ?? null,
   };
 }
 
@@ -119,9 +124,10 @@ export function toJournalEntryPreview(
 }
 
 export async function createEntry(
-  input: CreateEntryInput = {}
+  input: CreateEntryInput = {},
+  database?: MemoraDatabase
 ): Promise<LocalJournalEntry> {
-  const db = await ensureDatabaseOpen();
+  const db = database ?? (await ensureDatabaseOpen());
   const now = new Date().toISOString();
   const bodyJson = input.body_json ?? EMPTY_TIPTAP_DOC;
   const bodyMarkdown =
@@ -141,6 +147,7 @@ export async function createEntry(
     latitude: input.latitude ?? null,
     longitude: input.longitude ?? null,
     version: 1,
+    server_version: null,
     deleted_at: null,
     sync_state: "saved_locally",
     tags: input.tags ?? [],
@@ -150,14 +157,24 @@ export async function createEntry(
     timeline_name: null,
   });
 
-  await db.entries.put(record);
+  await db.transaction("rw", [db.entries, db.sync_mutations], async () => {
+    await db.entries.put(record);
+    await enqueueEntryMutationInTx(db.sync_mutations, {
+      entry: record,
+      operation: "create",
+      baseVersion: null,
+    });
+  });
+
+  notifyLocalMutation();
   return record;
 }
 
 export async function getEntryById(
-  id: string
+  id: string,
+  database?: MemoraDatabase
 ): Promise<LocalJournalEntry | undefined> {
-  const db = await ensureDatabaseOpen();
+  const db = database ?? (await ensureDatabaseOpen());
   const entry = await db.entries.get(id);
   if (!entry || entry.deleted_at !== null) {
     return undefined;
@@ -165,8 +182,10 @@ export async function getEntryById(
   return entry;
 }
 
-export async function listActiveEntries(): Promise<LocalJournalEntry[]> {
-  const db = await ensureDatabaseOpen();
+export async function listActiveEntries(
+  database?: MemoraDatabase
+): Promise<LocalJournalEntry[]> {
+  const db = database ?? (await ensureDatabaseOpen());
   const all = await db.entries.toArray();
   return all
     .filter((entry) => entry.deleted_at === null)
@@ -179,77 +198,152 @@ export async function listActiveEntries(): Promise<LocalJournalEntry[]> {
 
 export async function updateEntry(
   id: string,
-  patch: UpdateEntryInput
+  patch: UpdateEntryInput,
+  database?: MemoraDatabase
 ): Promise<LocalJournalEntry> {
-  const db = await ensureDatabaseOpen();
+  const db = database ?? (await ensureDatabaseOpen());
 
-  return db.transaction("rw", db.entries, async () => {
-    const existing = await db.entries.get(id);
-    if (!existing || existing.deleted_at !== null) {
-      throw new Error("Journal entry not found.");
+  const updated = await db.transaction(
+    "rw",
+    [db.entries, db.sync_mutations],
+    async () => {
+      const existing = await db.entries.get(id);
+      if (!existing || existing.deleted_at !== null) {
+        throw new Error("Journal entry not found.");
+      }
+
+      const nextBodyJson = patch.body_json ?? existing.body_json;
+      const nextBodyMarkdown =
+        patch.body_markdown !== undefined
+          ? patch.body_markdown
+          : patch.body_json !== undefined
+            ? tiptapJsonToMarkdown(nextBodyJson)
+            : existing.body_markdown;
+
+      const normalizedExisting = normalizeLocalEntry(existing);
+      const nextVisibility = patch.visibility ?? normalizedExisting.visibility;
+      const nextTimelineId =
+        nextVisibility === "private"
+          ? null
+          : patch.timeline_id !== undefined
+            ? patch.timeline_id
+            : (normalizedExisting.timeline_id ?? null);
+      const nextTimelineName =
+        nextVisibility === "private"
+          ? null
+          : patch.timeline_name !== undefined
+            ? patch.timeline_name
+            : (normalizedExisting.timeline_name ?? null);
+
+      const nextRecord: LocalJournalEntry = normalizeLocalEntry({
+        ...normalizedExisting,
+        title: patch.title !== undefined ? patch.title : existing.title,
+        body_json: nextBodyJson,
+        body_markdown: nextBodyMarkdown,
+        entry_date: patch.entry_date ?? existing.entry_date,
+        tags: patch.tags !== undefined ? patch.tags : existing.tags,
+        visibility: nextVisibility,
+        timeline_id: nextTimelineId,
+        timeline_name: nextTimelineName,
+        location_name:
+          patch.location_name !== undefined
+            ? patch.location_name
+            : existing.location_name,
+        latitude:
+          patch.latitude !== undefined ? patch.latitude : existing.latitude,
+        longitude:
+          patch.longitude !== undefined ? patch.longitude : existing.longitude,
+        created_at: existing.created_at,
+        updated_at: new Date().toISOString(),
+        version: existing.version + 1,
+        server_version: normalizedExisting.server_version ?? null,
+        sync_state:
+          normalizedExisting.server_version !== null
+            ? "pending_sync"
+            : "saved_locally",
+      });
+
+      await db.entries.put(nextRecord);
+      await enqueueEntryMutationInTx(db.sync_mutations, {
+        entry: nextRecord,
+        operation:
+          normalizedExisting.server_version === null ? "create" : "update",
+        baseVersion: normalizedExisting.server_version ?? null,
+      });
+
+      return nextRecord;
     }
+  );
 
-    const nextBodyJson = patch.body_json ?? existing.body_json;
-    const nextBodyMarkdown =
-      patch.body_markdown !== undefined
-        ? patch.body_markdown
-        : patch.body_json !== undefined
-          ? tiptapJsonToMarkdown(nextBodyJson)
-          : existing.body_markdown;
-
-    const normalizedExisting = normalizeLocalEntry(existing);
-    const nextVisibility = patch.visibility ?? normalizedExisting.visibility;
-    const nextTimelineId =
-      nextVisibility === "private"
-        ? null
-        : patch.timeline_id !== undefined
-          ? patch.timeline_id
-          : (normalizedExisting.timeline_id ?? null);
-    const nextTimelineName =
-      nextVisibility === "private"
-        ? null
-        : patch.timeline_name !== undefined
-          ? patch.timeline_name
-          : (normalizedExisting.timeline_name ?? null);
-
-    const updated: LocalJournalEntry = normalizeLocalEntry({
-      ...normalizedExisting,
-      title: patch.title !== undefined ? patch.title : existing.title,
-      body_json: nextBodyJson,
-      body_markdown: nextBodyMarkdown,
-      entry_date: patch.entry_date ?? existing.entry_date,
-      tags: patch.tags !== undefined ? patch.tags : existing.tags,
-      visibility: nextVisibility,
-      timeline_id: nextTimelineId,
-      timeline_name: nextTimelineName,
-      location_name:
-        patch.location_name !== undefined
-          ? patch.location_name
-          : existing.location_name,
-      latitude:
-        patch.latitude !== undefined ? patch.latitude : existing.latitude,
-      longitude:
-        patch.longitude !== undefined ? patch.longitude : existing.longitude,
-      // Always preserve original created_at and increment local version
-      created_at: existing.created_at,
-      updated_at: new Date().toISOString(),
-      version: existing.version + 1,
-      sync_state: "saved_locally",
-    });
-
-    await db.entries.put(updated);
-    return updated;
-  });
+  notifyLocalMutation();
+  return updated;
 }
 
 /**
- * Atomically deletes an entry and all of its local attachments from IndexedDB.
+ * Atomically deletes an entry and its local attachments from active views.
+ * - If the entry has never been synced to cloud (`server_version === null`) and has no
+ *   in-flight create, cancels its pending create mutation and deletes locally.
+ * - If the entry has been synced (`server_version !== null`), records a local tombstone
+ *   (`deleted_at`) and enqueues a cloud `delete` mutation in the same Dexie transaction.
  */
-export async function deleteEntryAndAttachments(id: string): Promise<void> {
-  const db = await ensureDatabaseOpen();
+export async function deleteEntryAndAttachments(
+  id: string,
+  database?: MemoraDatabase
+): Promise<void> {
+  const db = database ?? (await ensureDatabaseOpen());
+  const now = new Date().toISOString();
 
-  await db.transaction("rw", db.entries, db.attachments, async () => {
-    await db.attachments.where("entry_id").equals(id).delete();
-    await db.entries.delete(id);
-  });
+  await db.transaction(
+    "rw",
+    [db.entries, db.attachments, db.sync_mutations],
+    async () => {
+      const existing = await db.entries.get(id);
+      if (!existing) return;
+
+      const entryAttachments = await db.attachments
+        .where("entry_id")
+        .equals(id)
+        .toArray();
+
+      // Remove pending local attachment mutations for this entry
+      for (const att of entryAttachments) {
+        const attMutations = await db.sync_mutations
+          .where("[entity_type+entity_id]")
+          .equals(["attachment", att.id])
+          .toArray();
+        const removable = attMutations
+          .filter((m) => m.status !== "processing")
+          .map((m) => m.id);
+        if (removable.length > 0) {
+          await db.sync_mutations.bulkDelete(removable);
+        }
+      }
+
+      const enqueued = await enqueueEntryMutationInTx(db.sync_mutations, {
+        entry: { ...existing, deleted_at: now },
+        operation: "delete",
+        baseVersion: existing.server_version ?? null,
+      });
+
+      if (enqueued === null) {
+        // Never synced to cloud — remove completely from local IndexedDB
+        await db.attachments.where("entry_id").equals(id).delete();
+        await db.entries.delete(id);
+      } else {
+        // Already synced (or mid-flight) — persist tombstone until server confirms
+        await db.entries.update(id, {
+          deleted_at: now,
+          updated_at: now,
+          sync_state: "pending_sync",
+        });
+        await Promise.all(
+          entryAttachments.map((att) =>
+            db.attachments.update(att.id, { deleted_at: now })
+          )
+        );
+      }
+    }
+  );
+
+  notifyLocalMutation();
 }

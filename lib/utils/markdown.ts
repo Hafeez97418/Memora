@@ -174,3 +174,169 @@ export function hasEntryContent(
     attachmentCount > 0
   );
 }
+
+function parseInlineMarkdown(text: string): JSONContent[] {
+  const nodes: JSONContent[] = [];
+  const tokenRegex = /(\*\*[^*]+\*\*|\*[^*]+\*|`[^`]+`|~~[^~]+~~)/g;
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+
+  while ((match = tokenRegex.exec(text)) !== null) {
+    if (match.index > lastIndex) {
+      nodes.push({ type: "text", text: text.slice(lastIndex, match.index) });
+    }
+    const token = match[0];
+    if (token.startsWith("**") && token.endsWith("**")) {
+      nodes.push({
+        type: "text",
+        text: token.slice(2, -2),
+        marks: [{ type: "bold" }],
+      });
+    } else if (token.startsWith("*") && token.endsWith("*")) {
+      nodes.push({
+        type: "text",
+        text: token.slice(1, -1),
+        marks: [{ type: "italic" }],
+      });
+    } else if (token.startsWith("`") && token.endsWith("`")) {
+      nodes.push({
+        type: "text",
+        text: token.slice(1, -1),
+        marks: [{ type: "code" }],
+      });
+    } else if (token.startsWith("~~") && token.endsWith("~~")) {
+      nodes.push({
+        type: "text",
+        text: token.slice(2, -2),
+        marks: [{ type: "strike" }],
+      });
+    }
+    lastIndex = match.index + token.length;
+  }
+
+  if (lastIndex < text.length) {
+    nodes.push({ type: "text", text: text.slice(lastIndex) });
+  }
+
+  return nodes;
+}
+
+/**
+ * Converts stored cloud Markdown (`body_markdown`) back into a valid Tiptap
+ * ProseMirror JSON document for seamless cross-device editing.
+ */
+export function markdownToTiptapJson(markdown: string): JSONContent {
+  const trimmed = markdown.trim();
+  if (!trimmed) {
+    return EMPTY_TIPTAP_DOC;
+  }
+
+  const lines = markdown.replace(/\r\n/g, "\n").split("\n");
+  const blocks: JSONContent[] = [];
+  let i = 0;
+
+  while (i < lines.length) {
+    const line = lines[i];
+
+    if (!line.trim()) {
+      i += 1;
+      continue;
+    }
+
+    const headingMatch = line.match(/^(#{1,3})\s+(.*)$/);
+    if (headingMatch) {
+      const level = Math.min(Math.max(headingMatch[1].length, 2), 3);
+      const inline = parseInlineMarkdown(headingMatch[2].trim());
+      blocks.push({
+        type: "heading",
+        attrs: { level },
+        content: inline.length > 0 ? inline : undefined,
+      });
+      i += 1;
+      continue;
+    }
+
+    if (/^\s*[-*+]\s+/.test(line)) {
+      const items: JSONContent[] = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        const itemText = lines[i].replace(/^\s*[-*+]\s+/, "");
+        const inline = parseInlineMarkdown(itemText);
+        items.push({
+          type: "listItem",
+          content: [
+            {
+              type: "paragraph",
+              content: inline.length > 0 ? inline : undefined,
+            },
+          ],
+        });
+        i += 1;
+      }
+      blocks.push({ type: "bulletList", content: items });
+      continue;
+    }
+
+    if (/^\s*\d+\.\s+/.test(line)) {
+      const items: JSONContent[] = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        const itemText = lines[i].replace(/^\s*\d+\.\s+/, "");
+        const inline = parseInlineMarkdown(itemText);
+        items.push({
+          type: "listItem",
+          content: [
+            {
+              type: "paragraph",
+              content: inline.length > 0 ? inline : undefined,
+            },
+          ],
+        });
+        i += 1;
+      }
+      blocks.push({ type: "orderedList", content: items });
+      continue;
+    }
+
+    if (/^>\s?/.test(line)) {
+      const quoteLines: string[] = [];
+      while (i < lines.length && /^>\s?/.test(lines[i])) {
+        quoteLines.push(lines[i].replace(/^>\s?/, ""));
+        i += 1;
+      }
+      const inline = parseInlineMarkdown(quoteLines.join(" "));
+      blocks.push({
+        type: "blockquote",
+        content: [
+          {
+            type: "paragraph",
+            content: inline.length > 0 ? inline : undefined,
+          },
+        ],
+      });
+      continue;
+    }
+
+    const paragraphLines: string[] = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^(#{1,3})\s+/.test(lines[i]) &&
+      !/^\s*[-*+]\s+/.test(lines[i]) &&
+      !/^\s*\d+\.\s+/.test(lines[i]) &&
+      !/^>\s?/.test(lines[i])
+    ) {
+      paragraphLines.push(lines[i]);
+      i += 1;
+    }
+
+    const inline = parseInlineMarkdown(paragraphLines.join("\n"));
+    blocks.push({
+      type: "paragraph",
+      content: inline.length > 0 ? inline : undefined,
+    });
+  }
+
+  return {
+    type: "doc",
+    content: blocks.length > 0 ? blocks : [{ type: "paragraph" }],
+  };
+}

@@ -4,7 +4,6 @@ import * as React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
-  HardDrive,
   Lock,
   LogIn,
   LogOut,
@@ -26,6 +25,7 @@ import {
 } from "@/components/ui/sheet";
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { useAppLock } from "@/components/security/AppLockProvider";
+import { SidebarSyncStrip } from "@/components/sync/SidebarSyncStrip";
 import { MemoraBrand } from "./MemoraBrand";
 import {
   PRIMARY_NAV_ITEMS,
@@ -189,29 +189,12 @@ export function MobileNavigation() {
             </nav>
 
             <div className="mt-auto shrink-0">
-              <div className="mx-4 mb-3 flex items-center justify-between gap-2 rounded-md bg-secondary/75 px-3 py-2 text-xs text-text-secondary">
-                <span className="inline-flex min-w-0 items-center gap-2">
-                  <HardDrive
-                    className="size-3.5 shrink-0 text-status-synced"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">Offline notebook ready</span>
-                </span>
-
-                {lockSummary.enabled && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setOpen(false);
-                      lockNow();
-                    }}
-                    aria-label="Lock notebook now"
-                    className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-text-secondary hover:bg-surface-hover hover:text-foreground"
-                  >
-                    <Lock className="size-4" aria-hidden="true" />
-                  </button>
-                )}
-              </div>
+              <SidebarSyncStrip
+                mobile
+                showLockButton={lockSummary.enabled}
+                onLock={lockNow}
+                onAfterAction={() => setOpen(false)}
+              />
 
               <Separator />
 

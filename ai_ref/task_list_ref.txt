@@ -23,17 +23,23 @@ Phase 3: Offline Journal - done
 - T14. Implement local entry creation, editing and deletion.
 # phase three completed
 
-Phase 4: Authentication & Privacy
+Phase 4: Authentication & Privacy - done
 - T15. Configure Auth.js. - done by me
 - T16. Implement Google OAuth login.
 - T17. Add local PIN/passphrase lock.
 - T18. Make entries private by default.
-Phase 5: Database & Backend
+# phase four is completed 
+
+
+Phase 5: Database & Backend - done
 - T19. Set up Neon PostgreSQL. -done 
 - T20. Configure Drizzle ORM.
 - T21. Create the seven database tables.
 - T22. Add API validation using Zod.
 - T23. Implement timeline access control.
+#phase 5 completed 
+
+
 Phase 6: Cloud Synchronization
 - T24. Build the local mutation queue.
 - T25. Detect online and visibility changes.
@@ -42,6 +48,7 @@ Phase 6: Cloud Synchronization
 - T28. Add version-based conflict resolution.
 - T29. Add sync status indicators and retry handling.
 - T30. Prevent multi-tab sync conflicts using Web Locks.
+
 Phase 7: Image & Media Management
 - T31. Configure Cloudinary.
 - T32. Build the signed-upload API.

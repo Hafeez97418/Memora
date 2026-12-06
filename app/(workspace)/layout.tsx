@@ -1,5 +1,7 @@
 import { DashboardLayout } from "@/components/layout/DashboardLayout";
 import { AppLockProvider } from "@/components/security/AppLockProvider";
+import { SyncProvider } from "@/components/sync/SyncProvider";
+import { ConflictResolverDialog } from "@/components/sync/ConflictResolverDialog";
 
 export default function WorkspaceLayout({
   children,
@@ -8,7 +10,10 @@ export default function WorkspaceLayout({
 }) {
   return (
     <AppLockProvider>
-      <DashboardLayout>{children}</DashboardLayout>
+      <SyncProvider>
+        <DashboardLayout>{children}</DashboardLayout>
+        <ConflictResolverDialog />
+      </SyncProvider>
     </AppLockProvider>
   );
 }

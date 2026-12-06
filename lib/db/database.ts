@@ -1,12 +1,19 @@
 import Dexie, { type EntityTable } from "dexie";
+import { v4 as uuidv4 } from "uuid";
 import type {
   LocalEntryAttachment,
   LocalJournalEntry,
 } from "@/lib/types/journal";
+import type {
+  SyncConflictRecord,
+  SyncMutationRecord,
+  SyncStateRecord,
+} from "@/lib/sync/sync-types";
 import {
   MEMORA_DB_NAME,
   MEMORA_DB_SCHEMA_V1,
   MEMORA_DB_SCHEMA_V2,
+  MEMORA_DB_SCHEMA_V3,
 } from "./schema";
 
 export type LockCredentialMode = "pin" | "passphrase";
@@ -38,6 +45,9 @@ export class MemoraDatabase extends Dexie {
   attachments!: EntityTable<LocalEntryAttachment, "id">;
   security!: EntityTable<LocalLockRecord, "id">;
   meta!: EntityTable<LocalMetaRecord, "key">;
+  sync_mutations!: EntityTable<SyncMutationRecord, "id">;
+  sync_conflicts!: EntityTable<SyncConflictRecord, "id">;
+  sync_state!: EntityTable<SyncStateRecord, "key">;
 
   constructor() {
     super(MEMORA_DB_NAME);
@@ -55,7 +65,6 @@ export class MemoraDatabase extends Dexie {
         meta: MEMORA_DB_SCHEMA_V2.meta,
       })
       .upgrade(async (tx) => {
-        // Guarantee all pre-existing v1 entries receive safe private-by-default fields
         await tx
           .table<LocalJournalEntry, string>("entries")
           .toCollection()
@@ -71,6 +80,66 @@ export class MemoraDatabase extends Dexie {
               entry.timeline_name = null;
             }
           });
+      });
+
+    this.version(3)
+      .stores({
+        entries: MEMORA_DB_SCHEMA_V3.entries,
+        attachments: MEMORA_DB_SCHEMA_V3.attachments,
+        security: MEMORA_DB_SCHEMA_V3.security,
+        meta: MEMORA_DB_SCHEMA_V3.meta,
+        sync_mutations: MEMORA_DB_SCHEMA_V3.sync_mutations,
+        sync_conflicts: MEMORA_DB_SCHEMA_V3.sync_conflicts,
+        sync_state: MEMORA_DB_SCHEMA_V3.sync_state,
+      })
+      .upgrade(async (tx) => {
+        const entriesTable = tx.table<LocalJournalEntry, string>("entries");
+        const mutationsTable = tx.table<SyncMutationRecord, string>(
+          "sync_mutations"
+        );
+        const existingEntries = await entriesTable.toArray();
+        const now = new Date().toISOString();
+
+        for (const entry of existingEntries) {
+          const nextServerVersion =
+            entry.server_version !== undefined
+              ? entry.server_version
+              : entry.sync_state === "synced"
+                ? entry.version
+                : null;
+
+          await entriesTable.update(entry.id, {
+            server_version: nextServerVersion,
+          });
+
+          // Enqueue unsynced active local entries from Phase 3/4 for initial cloud sync
+          if (entry.deleted_at === null && nextServerVersion === null) {
+            await mutationsTable.put({
+              id: uuidv4(),
+              entity_type: "entry",
+              entity_id: entry.id,
+              operation: "create",
+              payload: {
+                timelineId: entry.timeline_id ?? null,
+                title: entry.title,
+                bodyMarkdown: entry.body_markdown,
+                entryDate: entry.entry_date,
+                locationName: entry.location_name ?? null,
+                latitude: entry.latitude ?? null,
+                longitude: entry.longitude ?? null,
+                tags: entry.tags ?? [],
+              },
+              base_version: null,
+              created_at: entry.created_at || now,
+              updated_at: entry.updated_at || now,
+              attempt_count: 0,
+              last_attempt_at: null,
+              next_retry_at: null,
+              status: "pending",
+              last_error: null,
+            });
+          }
+        }
       });
   }
 }
