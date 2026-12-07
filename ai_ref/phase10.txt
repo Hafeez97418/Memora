@@ -1,0 +1,339 @@
+# Phase 10: Progressive Web App (PWA) Installation & Experience
+
+You are working on **Memora**, an offline-first collaborative journaling application built with:
+
+- Next.js App Router
+- TypeScript
+- Dexie.js / IndexedDB
+- Neon PostgreSQL
+- Drizzle ORM
+- Auth.js
+- Cloudinary
+- Existing offline synchronization architecture
+
+Implement a complete Progressive Web App (PWA) installation experience.
+
+The objective is to let users install Memora on Android, desktop, and supported browsers, launch it as a standalone application, and continue using its existing offline functionality.
+
+**Critical: Memora already supports offline journaling. Do not rebuild or replace its offline architecture.**
+
+## 1. Audit existing implementation first
+
+Before modifying anything, inspect:
+
+- Existing service worker implementation, if present.
+- Existing web app manifest.
+- Next.js configuration.
+- Current caching strategy.
+- Dexie database and IndexedDB persistence.
+- Authentication and session handling.
+- Offline navigation behavior.
+- Existing icons and branding assets.
+- Any existing PWA packages or dependencies.
+
+Determine exactly what is already implemented and what is missing.
+
+Do not create duplicate manifests, service workers, caching systems, or event listeners.
+
+If an existing service worker is present, extend it carefully rather than registering another one.
+
+## 2. T41 — Web App Manifest
+
+Create or update the Next.js App Router manifest using `app/manifest.ts` where appropriate.
+
+Configure:
+
+- `name`: Memora
+- `short_name`: Memora
+- `description`: Private, offline-first journaling application.
+- `start_url`: appropriate application entry point.
+- `scope`: `/`
+- `display`: `standalone`
+- `orientation`: `any`
+- `theme_color`: Memora evergreen accent.
+- `background_color`: Memora cream background.
+- `icons`: 192x192 and 512x512 PNG.
+- Maskable icon where supported.
+
+Use the existing Memora branding.
+
+Do not use random placeholder icons or unrelated emoji.
+
+If suitable icons already exist, reuse them. Otherwise, create a consistent icon asset set.
+
+Verify that the manifest is served correctly and all icon URLs resolve.
+
+## 3. Service worker
+
+Inspect the existing service worker before implementation.
+
+If missing, implement one using a suitable, maintained approach compatible with the current Next.js version.
+
+Requirements:
+
+- Register the service worker on the client.
+- Cache the application shell and appropriate static assets.
+- Support offline navigation using a suitable fallback.
+- Cache appropriate fonts, stylesheets, scripts, and images.
+- Use versioned caches.
+- Clean up obsolete caches safely.
+- Handle service worker updates without unexpectedly interrupting journal editing.
+- Avoid caching sensitive authenticated API responses indiscriminately.
+- Never cache authentication tokens or private session data in a shared cache.
+- Avoid caching failed or unauthorized responses as valid content.
+
+### Critical offline architecture rule
+
+Dexie remains the source of truth for local journal data.
+
+Do not use the service worker as a replacement for IndexedDB.
+
+Do not move journal storage into Cache Storage.
+
+Do not interfere with:
+
+- Local entry creation and editing.
+- Local autosave.
+- Image Blob storage.
+- Local search.
+- Calendar and tag filtering.
+- ZIP export.
+- Phase 6 synchronization queue.
+- Phase 7 attachment uploads.
+
+The service worker should support application availability, not replace the existing data layer.
+
+## 4. Native installation prompt
+
+Implement a reusable PWA installation system.
+
+Create a client-side installation manager that:
+
+1. Listens for the `beforeinstallprompt` event.
+2. Prevents the default browser prompt only when appropriate.
+3. Stores the deferred install event in memory.
+4. Tracks whether installation is available.
+5. Provides an install callback.
+6. Invokes the native browser prompt only after an explicit user action.
+7. Handles the user's acceptance or dismissal.
+8. Listens for `appinstalled`.
+9. Updates installation state appropriately.
+
+Do not assume that `beforeinstallprompt` is supported by every browser.
+
+Do not attempt to trigger the native prompt automatically on every page load.
+
+Do not persist the deferred event in localStorage or IndexedDB.
+
+### Install button
+
+Create a reusable `InstallMemoraButton` component.
+
+Expected behavior:
+
+- Display only when installation is available.
+- Trigger the native installation prompt on click.
+- Disable itself while processing.
+- Handle accepted and dismissed outcomes.
+- Update its visibility after successful installation.
+
+Use the existing Memora design system.
+
+The button should be available from an appropriate location in the sidebar or settings page.
+
+## 5. Installation onboarding experience
+
+Implement an unobtrusive installation card.
+
+Suggested copy:
+
+Title: "Take Memora with you."
+
+Description: "Install Memora for a dedicated app experience. Your journal stays accessible offline on this device."
+
+CTA: "Install Memora"
+
+Requirements:
+
+- Do not show the card when the app is already installed.
+- Do not show it when installation is unavailable.
+- Avoid repeatedly interrupting users.
+- Allow dismissal.
+- If dismissed, respect that decision for a reasonable period.
+- Do not make installation mandatory.
+- Keep the existing application usable without installation.
+
+### iOS fallback
+
+Safari on iOS does not support the Chromium `beforeinstallprompt` event.
+
+Implement an appropriate installation instruction for iOS Safari:
+
+1. Detect supported iOS Safari conditions without relying on unreliable user-agent assumptions where possible.
+2. Detect whether the app is already running in standalone mode.
+3. Explain how to use Share → Add to Home Screen.
+4. Show the instructions only when relevant.
+5. Do not display a fake native install button on iOS.
+
+For browsers without native installation support, provide a concise explanation that installation can be completed through the browser menu when supported.
+
+## 6. Standalone application experience
+
+When launched as an installed PWA:
+
+- Hide or adapt browser-dependent navigation assumptions.
+- Preserve responsive layouts.
+- Respect safe-area insets on mobile devices.
+- Ensure dialogs, drawers, and navigation work correctly.
+- Ensure authentication redirects work.
+- Ensure the correct application route opens.
+- Maintain the existing theme system.
+- Avoid layout overflow on mobile.
+
+Test both browser and standalone modes.
+
+## 7. Offline and update behavior
+
+Test the complete lifecycle:
+
+1. Open Memora online.
+2. Install Memora.
+3. Launch the installed application.
+4. Create a journal entry.
+5. Disconnect from the internet.
+6. Reload the installed application.
+7. Confirm the application shell loads.
+8. Confirm the journal entry remains available through Dexie.
+9. Edit the entry offline.
+10. Reconnect to the internet.
+11. Confirm the existing synchronization mechanism resumes normally.
+
+### Update behavior
+
+When a new service worker version is available:
+
+- Detect the update.
+- Inform the user that an update is available.
+- Avoid silently interrupting an active journal editing session.
+- Allow the user to apply the update.
+- Ensure pending local journal writes are not lost.
+- Do not clear IndexedDB or delete user data during service worker updates.
+
+## 8. Browser compatibility
+
+Verify behavior on:
+
+- Chrome Android.
+- Chrome desktop.
+- Microsoft Edge desktop.
+- Safari on iOS.
+- Safari on macOS where supported.
+
+Understand that:
+
+- Chromium browsers may support `beforeinstallprompt`.
+- iOS Safari generally uses Share → Add to Home Screen.
+- Browser installation requirements and native UI vary.
+- Some browsers may not expose a programmatic install prompt.
+
+Do not claim universal support for the native installation event.
+
+## 9. Performance and security
+
+Requirements:
+
+- Avoid unnecessary JavaScript on initial page load.
+- Keep installation logic in a small client-side component.
+- Avoid duplicate service worker registration.
+- Avoid aggressive caching of private content.
+- Do not cache sensitive authenticated API responses.
+- Do not expose server secrets.
+- Do not interfere with Auth.js session management.
+- Avoid stale HTML that references deleted JavaScript chunks.
+- Ensure old service worker caches are cleaned up safely.
+
+## 10. Testing and acceptance criteria
+
+Add or update tests for:
+
+**Manifest**
+- Manifest loads successfully.
+- Required fields are correct.
+- Icons resolve successfully.
+- Scope and start URL are valid.
+
+**Installation**
+- Installation event is handled.
+- Install button appears when eligible.
+- Install button does not appear when already installed.
+- User dismissal is handled.
+- `appinstalled` updates state.
+- Unsupported browsers do not crash.
+
+**iOS**
+- Appropriate installation instructions appear.
+- Instructions do not appear when already installed.
+- Standalone mode is detected.
+
+**Offline**
+- Application shell loads offline after initial caching.
+- Dexie journal data remains available.
+- Offline editing continues working.
+- Reconnection triggers existing synchronization.
+- Service worker updates do not delete local data.
+
+**Regression**
+- Authentication works.
+- Personal timelines work.
+- Shared timelines work.
+- Invitations and permissions work.
+- Journal editor works.
+- Attachments work.
+- Search and calendar work.
+- ZIP export works.
+- Existing sync conflict handling works.
+
+Run:
+
+- TypeScript checks.
+- ESLint.
+- Production build.
+- Relevant automated tests.
+- Browser tests.
+
+Do not report a test as passing unless it was actually executed.
+
+## 11. Scope restrictions
+
+Do not:
+
+- Replace Dexie.
+- Rewrite the offline synchronization system.
+- Introduce a second service worker.
+- Clear IndexedDB during updates.
+- Cache private API responses indiscriminately.
+- Force installation.
+- Automatically display browser installation prompts.
+- Add unnecessary dependencies.
+- Redesign unrelated UI.
+- Claim that offline support guarantees all routes or server operations work offline.
+
+## 12. Final report
+
+Provide:
+
+1. Existing PWA functionality discovered.
+2. New files created.
+3. Existing files modified.
+4. Manifest configuration.
+5. Service worker strategy.
+6. Installation prompt implementation.
+7. iOS installation fallback.
+8. Offline behavior verification.
+9. Browser compatibility results.
+10. Tests executed and actual outcomes.
+11. Remaining manual setup requirements.
+
+**Completion criteria:** A user can open Memora in a supported browser, install it using the browser's native installation experience, launch it in standalone mode, and continue using previously available local journal functionality offline without losing data.
+
+write the report in phase10_completed.txt

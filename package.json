@@ -16,7 +16,8 @@
     "test:sync": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/sync-push-pull.test.ts",
     "test:media": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/cloudinary-media.test.ts",
     "test:org": "bun test tests/phase8-organization.test.ts",
-    "test:collab": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/collaboration-rbac.test.ts"
+    "test:collab": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/collaboration-rbac.test.ts",
+    "test:pwa": "bun test tests/phase10-pwa.test.ts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",

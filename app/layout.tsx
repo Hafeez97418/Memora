@@ -1,9 +1,10 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { Inter, Newsreader } from "next/font/google";
 import "./globals.css";
 import { cn } from "@/lib/utils";
 import { ThemeProvider } from "@/components/providers/ThemeProvider";
 import { OfflineShellRegistrar } from "@/components/providers/OfflineShellRegistrar";
+import { ServiceWorkerUpdateBanner } from "@/components/pwa/ServiceWorkerUpdateBanner";
 import { UserSessionProvider } from "@/components/auth/UserSessionProvider";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
@@ -22,12 +23,35 @@ const newsreader = Newsreader({
 });
 
 export const metadata: Metadata = {
+  applicationName: "Memora",
   title: {
     default: "Memora — Personal Journal",
     template: "%s · Memora",
   },
   description:
     "A calm, private, offline-first digital notebook for personal reflection and trusted shared timelines.",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Memora",
+  },
+  icons: {
+    apple: [
+      {
+        url: "/icons/apple-touch-icon.png",
+        sizes: "180x180",
+        type: "image/png",
+      },
+    ],
+  },
+};
+
+export const viewport: Viewport = {
+  viewportFit: "cover",
+  themeColor: [
+    { media: "(prefers-color-scheme: light)", color: "#315B4C" },
+    { media: "(prefers-color-scheme: dark)", color: "#191E1B" },
+  ],
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
@@ -52,6 +76,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
           <UserSessionProvider>
             <OfflineShellRegistrar />
             <TooltipProvider delay={200}>{children}</TooltipProvider>
+            <ServiceWorkerUpdateBanner />
           </UserSessionProvider>
         </ThemeProvider>
       </body>

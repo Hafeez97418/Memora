@@ -64,6 +64,10 @@ import {
 import { useOptionalSync } from "@/components/sync/SyncProvider";
 import { useOptionalUserSession } from "@/components/auth/UserSessionProvider";
 import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
+import {
+  BEFORE_SW_UPDATE_EVENT,
+  type BeforeSwUpdateDetail,
+} from "@/lib/pwa/pwa-store";
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -516,13 +520,22 @@ export function JournalEditor({
       flushIfDirty();
     };
 
+    const handleBeforeSwUpdate = (event: Event) => {
+      if (dirtyRef.current && !isDeletedRef.current && !isReadOnlyRef.current) {
+        const custom = event as CustomEvent<BeforeSwUpdateDetail>;
+        custom.detail?.waitUntil(persistSnapshotNow());
+      }
+    };
+
     document.addEventListener("visibilitychange", handleVisibilityChange);
     window.addEventListener("pagehide", handlePageHide);
+    window.addEventListener(BEFORE_SW_UPDATE_EVENT, handleBeforeSwUpdate);
 
     return () => {
       isMountedRef.current = false;
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("pagehide", handlePageHide);
+      window.removeEventListener(BEFORE_SW_UPDATE_EVENT, handleBeforeSwUpdate);
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
         debounceTimerRef.current = null;

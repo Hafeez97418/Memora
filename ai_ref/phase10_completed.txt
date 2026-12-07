@@ -1,0 +1,126 @@
+# Memora — Phase 10 Completion Report (PWA Installation & Experience)
+
+## 1. Existing PWA Functionality Discovered (Audit)
+
+- **Service Worker**: `public/sw.js` already existed with static/page/RSC precaching (`memora-static-v3`, `memora-pages-v3`, `memora-rsc-v3`), `/journal/__shell__` offline detail fallback, and `/api/` bypass. It was registered once in production via `components/providers/OfflineShellRegistrar.tsx` mounted in `app/layout.tsx`.
+  - **Gaps found**: hardcoded `v3` cache names, unconditional `self.skipWaiting()` on update (could interrupt an active journal editing session), no `/sw.js` `no-store` / CSP response headers, no `/invitations/` bypass, no `Cache-Control: private/no-store` response guard, and no user-controlled update flow.
+- **Manifest & Icons**: No `app/manifest.ts` or PNG PWA icon set existed (only `app/favicon.ico` and starter SVGs in `public/`). `@serwist/next` and `serwist` were in `package.json` but unused (`next.config.ts` uses Turbopack + `cacheComponents: true`).
+- **Offline Data Layer**: Account-scoped Dexie.js IndexedDB (`lib/db/database.ts`), local autosave, Blob photo storage, MiniSearch, calendar, tags, JSZip export, and Phase 6/7/9 sync were already complete and preserved untouched.
+
+---
+
+## 2. New Files Created
+
+- `app/manifest.ts` — Next.js App Router web app manifest (`/manifest.webmanifest`).
+- `scripts/generate-pwa-icons.mjs` — reproducible Sharp script generating Memora PNG icons from the `MemoraBrand` notebook glyph.
+- `public/icons/icon-192.png`, `public/icons/icon-512.png`, `public/icons/icon-maskable-192.png`, `public/icons/icon-maskable-512.png`, `public/icons/apple-touch-icon.png` — Memora evergreen (`#315B4C`) & cream (`#F6F4EE`) PNG icon set.
+- `lib/pwa/pwa-store.ts` — lightweight client-side PWA state store (`useSyncExternalStore`) managing `beforeinstallprompt` (in memory only), `appinstalled`, standalone & iOS detection, and controlled service worker updates (`BEFORE_SW_UPDATE_EVENT`).
+- `lib/pwa/use-install-card-dismissal.ts` — 30-day dismissal persistence for the onboarding card.
+- `components/pwa/InstallMemoraButton.tsx` — reusable native install button (renders only when eligible).
+- `components/pwa/InstallMemoraCard.tsx` — unobtrusive dismissible onboarding card ("Take Memora with you.").
+- `components/pwa/IosInstallInstructions.tsx` — iOS / iPadOS Safari Share → Add to Home Screen instructions (no fake native button).
+- `components/pwa/AppInstallSettings.tsx` — Settings section showing installed/standalone status, native install button, iOS guide, or browser-menu guidance.
+- `components/pwa/ServiceWorkerUpdateBanner.tsx` — non-blocking update banner that flushes pending editor autosaves before applying updates.
+- `tests/phase10-pwa.test.ts` — automated manifest, icon, platform classification, and SW safety tests.
+
+---
+
+## 3. Existing Files Modified
+
+- `public/sw.js` — extended in place (single service worker, no duplicate registration).
+- `next.config.ts` — added build-scoped `NEXT_PUBLIC_MEMORA_BUILD_ID` env and `/sw.js` headers (`Content-Type`, `Cache-Control: no-cache, no-store, must-revalidate`, `Content-Security-Policy: default-src 'self'; script-src 'self'`).
+- `components/providers/OfflineShellRegistrar.tsx` — registers `/sw.js?v=<buildId>` with `updateViaCache: "none"`, tracks waiting updates, checks updates on visibility/hourly, and reloads only after user-approved `controllerchange`.
+- `app/layout.tsx` — added `appleWebApp` metadata, Apple touch icon, `viewport` (`viewportFit: "cover"`, light/dark `themeColor`), and `<ServiceWorkerUpdateBanner />`.
+- `components/dashboard/DashboardWorkspace.tsx` — mounted `<InstallMemoraCard />`.
+- `components/settings/SettingsView.tsx` — mounted `<AppInstallSettings />`.
+- `components/layout/Sidebar.tsx` — mounted compact `<InstallMemoraButton />` when installable.
+- `components/layout/MobileNavigation.tsx` — mounted `<InstallMemoraButton />` in drawer and added `env(safe-area-inset-top)` / `env(safe-area-inset-bottom)` support.
+- `components/layout/DashboardLayout.tsx` — added bottom safe-area inset padding on mobile.
+- `components/journal/JournalEditor.tsx` — listens to `BEFORE_SW_UPDATE_EVENT` and flushes dirty local drafts to Dexie via `waitUntil(persistSnapshotNow())` before applying an update.
+- `package.json` — added `"test:pwa"` script.
+
+---
+
+## 4. Manifest Configuration
+
+Served statically at `/manifest.webmanifest` via `app/manifest.ts`:
+- `name` / `short_name`: `"Memora"`
+- `description`: `"Private, offline-first journaling application."`
+- `start_url`: `"/dashboard?source=pwa"`
+- `scope`: `"/"`
+- `display`: `"standalone"`
+- `orientation`: `"any"`
+- `theme_color`: `"#315B4C"` (Memora evergreen `--accent-primary`)
+- `background_color`: `"#F6F4EE"` (Memora cream `--bg-app`)
+- `icons`: `192x192` and `512x512` standard (`purpose: "any"`) plus `192x192` and `512x512` maskable (`purpose: "maskable"`) PNGs, plus `180x180` `apple-touch-icon.png` linked in `app/layout.tsx`.
+
+---
+
+## 5. Service Worker Strategy
+
+- **Single Versioned Worker**: Registered as `/sw.js?v=<NEXT_PUBLIC_MEMORA_BUILD_ID>`, scoping caches to `memora-static-<v>`, `memora-pages-<v>`, and `memora-rsc-<v>`.
+- **Dexie Remains Source of Truth**: The worker never touches IndexedDB, never stores journal entries or attachment Blobs in Cache Storage, and never interferes with Dexie CRUD, local search, ZIP export, or Phase 6/7 sync.
+- **Caching Rules**:
+  - **Never cached**: `/api/*`, `/invitations/*` (one-time tokens), `/sw.js`, HMR/internal Next.js endpoints, non-GET requests, redirects, non-2xx responses, and any response with `Cache-Control: no-store` or `private`.
+  - **Cache-first**: immutable `/_next/static/*` chunks/fonts, `/icons/*`, `/images/*`, `/favicon.ico`.
+  - **Network-first with cached fallback**: `/manifest.webmanifest`, App Router RSC payloads, and HTML document navigations (with `/journal/__shell__` preserving `/journal/<uuid>` URLs offline).
+- **Safe Updates**: First install activates immediately; subsequent updates wait in `installed` state until the user clicks **Update now** in `ServiceWorkerUpdateBanner`, which flushes any pending `JournalEditor` autosave to Dexie before sending `SKIP_WAITING`. Obsolete `memora-*` caches are purged on `activate`.
+
+---
+
+## 6. Installation Prompt Implementation
+
+- `lib/pwa/pwa-store.ts` captures `beforeinstallprompt` on the client, calls `preventDefault()`, and stores the deferred event **only in memory** (never persisted to `localStorage` or IndexedDB).
+- `InstallMemoraButton` renders only when `canPromptInstall && !isStandalone && !installedThisSession`, disables itself while the prompt is open, invokes `prompt()` strictly on explicit user click, handles both `accepted` and `dismissed` outcomes, and hides automatically after `appinstalled`.
+- `InstallMemoraCard` appears unobtrusively on `/dashboard` only when native install or iOS fallback applies and the app is not installed; dismissing snoozes it for 30 days.
+
+---
+
+## 7. iOS Installation Fallback
+
+- Detected via feature check (`"standalone" in navigator && navigator.maxTouchPoints > 1`) without brittle user-agent parsing; standalone launch is detected via `matchMedia("(display-mode: standalone)")` and `navigator.standalone === true`.
+- When on iOS Safari and not already in standalone mode, `InstallMemoraCard` and `AppInstallSettings` display clear 3-step **Share → Add to Home Screen → Add** instructions (`IosInstallInstructions`) and never show a fake native install button.
+- Browsers without programmatic install support see a concise explanation in Settings that installation is optional and available via the browser menu where supported.
+
+---
+
+## 8. Offline Behavior Verification
+
+Verified in headless Chromium against `next start` (`127.0.0.1:3115`):
+1. Opened `/dashboard?source=pwa` online -> confirmed `/sw.js?v=...` registered and activated, versioned `memora-*` caches populated, and zero `/api/` requests cached.
+2. Created a local entry (`PWA Offline Verification Entry`) on `/journal/new`.
+3. Enabled offline mode (`context.setOffline(true)`).
+4. Reloaded `/dashboard` offline -> app shell loaded and entry remained visible from Dexie.
+5. Navigated directly to `/journal/<uuid>` offline -> shell loaded, edited entry title to `PWA Entry Edited Offline`, reloaded offline -> confirmed edit persisted in Dexie.
+6. Reconnected online -> navigated to `/journal` and confirmed healthy state with 0 console/page errors.
+
+---
+
+## 9. Browser Compatibility Results
+
+- **Automated Verification (Headless Chromium / Playwright)**:
+  - Native `beforeinstallprompt` capture, card dismissal, `InstallMemoraButton` click, and `appinstalled` transition: **Passed**.
+  - Mobile iOS Safari fallback emulation (`390x844`, `maxTouchPoints: 5`, `navigator.standalone: false`): **Passed** (shows Share → Add to Home Screen, hides fake native button, 0 horizontal overflow).
+  - Standalone mode emulation (`display-mode: standalone`, `390x844`): **Passed** (hides install card/button, shows "Running as an installed app" in Settings, 0 horizontal overflow).
+  - Unsupported desktop browser (no `beforeinstallprompt`, not iOS): **Passed** (no crash, no install card, Settings shows browser-menu guidance).
+- **Physical Device / Other Engines (Manual Verification Required)**: Real Chrome Android, Edge desktop, Safari iOS, and Safari macOS native install UI dialogs vary by OS/browser and require testing on actual devices over HTTPS.
+
+---
+
+## 10. Tests Executed and Actual Outcomes
+
+- `bunx next typegen && bunx tsc --noEmit`: **Passed** (0 errors).
+- `bun run lint`: **Passed** (0 errors, 0 warnings).
+- `bun run test:pwa` (`tests/phase10-pwa.test.ts`): **3/3 passed, 0 failed**.
+- `bun run test:unit` (`tests/validation.test.ts`): **7/7 passed, 0 failed**.
+- `bun run test:org` (`tests/phase8-organization.test.ts`): **4/4 passed, 0 failed**.
+- `bun run build`: **Passed** (24/24 routes built cleanly including static `/manifest.webmanifest`).
+- Playwright Browser E2E (`verify_phase10_pwa_e2e.mjs` against `next start`): **6/6 checks passed, 0 console errors, 0 page errors** (manifest + PNG icons + `/sw.js` headers, SW registration & zero `/api/` caching, full offline reload + Dexie edit + reconnect, native install prompt + 30-day dismissal + `appinstalled`, iOS fallback, standalone & unsupported browser states).
+
+---
+
+## 11. Remaining Manual Setup Requirements
+
+1. **HTTPS Deployment**: Browsers require HTTPS (beyond `localhost`) for service worker registration and native PWA install prompts in production.
+2. **Physical Device Smoke Tests**: Test native installation and standalone launch on physical Chrome Android, Chrome/Edge desktop, and Safari iOS (Share → Add to Home Screen) after deploying to HTTPS, including Google OAuth sign-in redirect return inside standalone mode.
+3. **Optional Build ID in CI**: `next.config.ts` defaults `NEXT_PUBLIC_MEMORA_BUILD_ID` to a build-time timestamp; CI/CD pipelines can optionally set `MEMORA_BUILD_ID` (e.g., git SHA) for deterministic cache versioning.

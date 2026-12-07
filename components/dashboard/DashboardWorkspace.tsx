@@ -6,6 +6,7 @@ import { DashboardHeader } from "@/components/dashboard/DashboardHeader";
 import { RecentEntries } from "@/components/dashboard/RecentEntries";
 import { JournalQuickInfo } from "@/components/dashboard/JournalQuickInfo";
 import { LockSetupPrompt } from "@/components/security/LockSetupPrompt";
+import { InstallMemoraCard } from "@/components/pwa/InstallMemoraCard";
 import { Separator } from "@/components/ui/separator";
 
 export function DashboardWorkspace() {
@@ -17,6 +18,8 @@ export function DashboardWorkspace() {
       <DashboardHeader />
 
       <LockSetupPrompt />
+
+      <InstallMemoraCard />
 
       <Separator />
 

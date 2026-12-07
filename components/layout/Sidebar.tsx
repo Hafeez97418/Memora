@@ -22,6 +22,7 @@ import {
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { useAppLock } from "@/components/security/AppLockProvider";
 import { SidebarSyncStrip } from "@/components/sync/SidebarSyncStrip";
+import { InstallMemoraButton } from "@/components/pwa/InstallMemoraButton";
 import { TimelineSelector } from "@/components/timelines/TimelineSelector";
 import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
 import { MemoraBrand } from "./MemoraBrand";
@@ -255,8 +256,18 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
         </ul>
       </nav>
 
-      {/* Bottom local readiness, lock button & user profile */}
+      {/* Bottom local readiness, install button, lock button & user profile */}
       <div className="mt-auto shrink-0">
+        {!collapsed && (
+          <div className="px-4 pb-2 empty:hidden">
+            <InstallMemoraButton
+              variant="outline"
+              size="sm"
+              className="w-full justify-start"
+            />
+          </div>
+        )}
+
         {!collapsed && (
           <SidebarSyncStrip
             showLockButton={lockSummary.enabled}

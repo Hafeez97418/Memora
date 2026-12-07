@@ -26,6 +26,7 @@ import {
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { useAppLock } from "@/components/security/AppLockProvider";
 import { SidebarSyncStrip } from "@/components/sync/SidebarSyncStrip";
+import { InstallMemoraButton } from "@/components/pwa/InstallMemoraButton";
 import { TimelineSelector } from "@/components/timelines/TimelineSelector";
 import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
 import { MemoraBrand } from "./MemoraBrand";
@@ -72,7 +73,7 @@ export function MobileNavigation() {
   const initials = getInitials(user?.name, user?.email);
 
   return (
-    <header className="sticky top-0 z-30 flex h-16 items-center justify-between gap-2 border-b border-border bg-surface/95 px-3 backdrop-blur-xs sm:px-5 lg:hidden">
+    <header className="sticky top-0 z-30 flex min-h-16 items-center justify-between gap-2 border-b border-border bg-surface/95 px-3 pt-[env(safe-area-inset-top)] backdrop-blur-xs sm:px-5 lg:hidden">
       <div className="flex min-w-0 items-center gap-1.5">
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger
@@ -213,7 +214,16 @@ export function MobileNavigation() {
               </ul>
             </nav>
 
-            <div className="mt-auto shrink-0">
+            <div className="mt-auto shrink-0 pb-[env(safe-area-inset-bottom)]">
+              <div className="px-4 pb-2 empty:hidden">
+                <InstallMemoraButton
+                  variant="outline"
+                  size="sm"
+                  className="w-full justify-start"
+                  onOutcome={() => setOpen(false)}
+                />
+              </div>
+
               <SidebarSyncStrip
                 mobile
                 showLockButton={lockSummary.enabled}

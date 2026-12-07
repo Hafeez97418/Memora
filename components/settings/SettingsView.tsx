@@ -21,6 +21,7 @@ import { useEntries } from "@/lib/hooks/use-entries";
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { LocalLockSettings } from "@/components/security/LocalLockSettings";
 import { ExportDialog } from "@/components/export/ExportDialog";
+import { AppInstallSettings } from "@/components/pwa/AppInstallSettings";
 
 function getInitials(name?: string | null, email?: string | null): string {
   const source = name?.trim() || email?.trim() || "M";
@@ -311,6 +312,10 @@ export function SettingsView() {
           </div>
         </div>
       </section>
+
+      <Separator />
+
+      <AppInstallSettings />
     </div>
   );
 }

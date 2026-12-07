@@ -36,7 +36,7 @@ export function DashboardLayout({ children }: DashboardLayoutProps) {
       >
         <main
           id="main-content"
-          className="mx-auto flex w-full max-w-[820px] min-w-0 flex-1 flex-col px-4 py-7 sm:px-6 sm:py-10 lg:px-10 lg:py-12"
+          className="mx-auto flex w-full max-w-[820px] min-w-0 flex-1 flex-col px-4 pt-7 pb-[calc(1.75rem+env(safe-area-inset-bottom))] sm:px-6 sm:pt-10 sm:pb-[calc(2.5rem+env(safe-area-inset-bottom))] lg:px-10 lg:py-12"
         >
           {children}
         </main>
