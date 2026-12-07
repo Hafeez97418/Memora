@@ -22,6 +22,8 @@ import {
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { useAppLock } from "@/components/security/AppLockProvider";
 import { SidebarSyncStrip } from "@/components/sync/SidebarSyncStrip";
+import { TimelineSelector } from "@/components/timelines/TimelineSelector";
+import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
 import { MemoraBrand } from "./MemoraBrand";
 import {
   PRIMARY_NAV_ITEMS,
@@ -49,10 +51,12 @@ function SidebarNavLink({
   item,
   active,
   collapsed,
+  badgeCount = 0,
 }: {
   item: NavItem;
   active: boolean;
   collapsed: boolean;
+  badgeCount?: number;
 }) {
   const Icon = item.icon;
 
@@ -76,7 +80,15 @@ function SidebarNavLink({
         )}
         aria-hidden="true"
       />
-      {!collapsed && <span className="truncate">{item.label}</span>}
+      {!collapsed && <span className="min-w-0 flex-1 truncate">{item.label}</span>}
+      {!collapsed && badgeCount > 0 && (
+        <span
+          aria-label={`${badgeCount} pending`}
+          className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground"
+        >
+          {badgeCount}
+        </span>
+      )}
     </Link>
   );
 
@@ -97,6 +109,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
   const { user, status, isOnlineAuthenticated, isSigningOut, signOut } =
     useUserSession();
   const { summary: lockSummary, lockNow } = useAppLock();
+  const timelinesCtx = useOptionalTimelines();
+  const pendingInviteCount = timelinesCtx?.pendingInvitations.length ?? 0;
 
   const displayName = user?.name || user?.email || "Local notebook";
   const subtitle =
@@ -169,8 +183,8 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
         </div>
       )}
 
-      {/* Primary action: New entry */}
-      <div className={cn("px-3 pb-4 pt-1", !collapsed && "px-4")}>
+      {/* Primary action: New entry & timeline switcher */}
+      <div className={cn("flex flex-col gap-2.5 px-3 pb-4 pt-1", !collapsed && "px-4")}>
         {collapsed ? (
           <Tooltip>
             <TooltipTrigger
@@ -189,14 +203,17 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
             <TooltipContent side="right">New entry</TooltipContent>
           </Tooltip>
         ) : (
-          <Button
-            render={<Link href="/journal/new" />}
-            nativeButton={false}
-            className="w-full justify-start"
-          >
-            <PenLine data-icon="inline-start" />
-            New entry
-          </Button>
+          <>
+            <Button
+              render={<Link href="/journal/new" />}
+              nativeButton={false}
+              className="w-full justify-start"
+            >
+              <PenLine data-icon="inline-start" />
+              New entry
+            </Button>
+            <TimelineSelector />
+          </>
         )}
       </div>
 
@@ -215,6 +232,7 @@ export function Sidebar({ collapsed, onToggleCollapse }: SidebarProps) {
                 item={item}
                 active={isNavItemActive(pathname, item.href)}
                 collapsed={collapsed}
+                badgeCount={item.href === "/shared" ? pendingInviteCount : 0}
               />
             </li>
           ))}

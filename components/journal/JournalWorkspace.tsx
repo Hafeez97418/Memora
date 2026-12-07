@@ -1,11 +1,29 @@
 "use client";
 
+import * as React from "react";
 import { AlertCircle } from "lucide-react";
 import { useEntries } from "@/lib/hooks/use-entries";
+import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
 import { JournalFeed } from "./JournalFeed";
 
 export function JournalWorkspace() {
   const { entries, isLoading, error } = useEntries();
+  const timelinesCtx = useOptionalTimelines();
+
+  const isPersonalSelected = timelinesCtx?.isPersonalSelected ?? true;
+  const selectedTimeline = timelinesCtx?.selectedTimeline ?? null;
+  const selectedTimelineId = timelinesCtx?.selectedTimelineId ?? "personal";
+
+  const scopedEntries = React.useMemo(() => {
+    if (isPersonalSelected || !selectedTimeline) {
+      return entries.filter((entry) => entry.visibility !== "shared");
+    }
+    return entries.filter(
+      (entry) =>
+        entry.visibility === "shared" &&
+        entry.timelineId === selectedTimelineId
+    );
+  }, [entries, isPersonalSelected, selectedTimeline, selectedTimelineId]);
 
   if (error) {
     return (
@@ -35,5 +53,10 @@ export function JournalWorkspace() {
     );
   }
 
-  return <JournalFeed entries={entries} />;
+  return (
+    <JournalFeed
+      entries={scopedEntries}
+      activeTimeline={isPersonalSelected ? null : selectedTimeline}
+    />
+  );
 }

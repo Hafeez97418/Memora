@@ -6,6 +6,7 @@ import {
   entryAttachments,
   entryTags,
   tags,
+  users,
 } from "@/lib/db/index";
 import {
   apiErrorResponse,
@@ -33,7 +34,7 @@ export async function GET(
 
     const { entry } = await requireEntryAccess(entryId, "view", account.id);
 
-    const [attachments, userTags] = await Promise.all([
+    const [attachments, userTags, authorRows] = await Promise.all([
       db
         .select()
         .from(entryAttachments)
@@ -56,10 +57,22 @@ export async function GET(
           and(eq(tags.id, entryTags.tagId), eq(tags.userId, account.id))
         )
         .where(eq(entryTags.entryId, entry.id)),
+      db
+        .select({
+          displayName: users.displayName,
+          email: users.email,
+        })
+        .from(users)
+        .where(eq(users.id, entry.authorId))
+        .limit(1),
     ]);
 
+    const author = authorRows[0];
+    const authorName =
+      author?.displayName?.trim() || author?.email?.trim() || null;
+
     return NextResponse.json(
-      { entry, attachments, tags: userTags },
+      { entry: { ...entry, authorName }, attachments, tags: userTags },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );
   } catch (error) {

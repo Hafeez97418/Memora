@@ -71,6 +71,7 @@ export interface SyncServerEntryPayload {
   id: string;
   timelineId: string;
   authorId: string;
+  authorName?: string | null;
   title: string;
   bodyMarkdown: string;
   entryDate: string;
@@ -122,9 +123,21 @@ export interface SyncPushResponse {
   serverTime: string;
 }
 
+export interface SyncServerTimelinePayload {
+  id: string;
+  ownerId: string;
+  title: string;
+  description: string | null;
+  isPersonal: boolean;
+  role: "owner" | "contributor" | "viewer";
+  updatedAt: string;
+}
+
 export interface SyncPullResponse {
   entries: SyncServerEntryPayload[];
   attachments: SyncServerAttachmentPayload[];
+  timelines: SyncServerTimelinePayload[];
+  currentUserId: string;
   nextCursor: number;
   hasMore: boolean;
   serverTime: string;

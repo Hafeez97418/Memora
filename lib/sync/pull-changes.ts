@@ -15,6 +15,7 @@ import { ensureTagsExistInTx } from "@/lib/tags/tag-repository";
 
 export const SYNC_CURSOR_KEY = "sync_cursor";
 export const PERSONAL_TIMELINE_ID_KEY = "personal_timeline_id";
+export const CURRENT_USER_ID_KEY = "current_user_id";
 export const SYNC_PULL_PAGE_LIMIT = 50;
 export const SYNC_PULL_MAX_PAGES = 20;
 
@@ -70,6 +71,8 @@ function mergeCloudEntryIntoLocal(
     visibility: cloudEntry.isPersonal ? "private" : "shared",
     timeline_id: cloudEntry.isPersonal ? null : cloudEntry.timelineId,
     timeline_name: cloudEntry.isPersonal ? null : cloudEntry.timelineTitle,
+    author_id: cloudEntry.authorId,
+    author_name: cloudEntry.authorName ?? existing?.author_name ?? null,
   };
 }
 
@@ -138,24 +141,31 @@ export async function pullCloudChanges(options?: {
   pageLimit?: number;
   maxPages?: number;
   fetchImpl?: typeof fetch;
+  /** Optional single-timeline bootstrap pull (cursor=0, does not overwrite global sync_cursor) */
+  bootstrapTimelineId?: string;
 }): Promise<PullChangesResult> {
   const db = options?.db ?? (await ensureDatabaseOpen());
   const pageLimit = options?.pageLimit ?? SYNC_PULL_PAGE_LIMIT;
   const maxPages = options?.maxPages ?? SYNC_PULL_MAX_PAGES;
   const fetchFn = options?.fetchImpl ?? fetch;
+  const isTimelineBootstrap = Boolean(options?.bootstrapTimelineId);
 
-  let cursor = await getStoredSyncCursor(db);
+  let cursor = isTimelineBootstrap ? 0 : await getStoredSyncCursor(db);
   let pagesFetched = 0;
   let entriesApplied = 0;
   let attachmentsApplied = 0;
   let conflictsDetected = 0;
+  const newlyJoinedSharedTimelineIds = new Set<string>();
 
   while (pagesFetched < maxPages) {
     let response: Response;
     try {
+      const timelineQuery = options?.bootstrapTimelineId
+        ? `&timelineId=${encodeURIComponent(options.bootstrapTimelineId)}`
+        : "";
       const url = `/api/v1/sync/pull?cursor=${encodeURIComponent(
         String(cursor)
-      )}&limit=${encodeURIComponent(String(pageLimit))}`;
+      )}&limit=${encodeURIComponent(String(pageLimit))}${timelineQuery}`;
       response = await fetchFn(url, {
         method: "GET",
         credentials: "same-origin",
@@ -246,6 +256,7 @@ export async function pullCloudChanges(options?: {
         db.sync_conflicts,
         db.sync_state,
         db.tags,
+        db.timelines,
       ],
       async () => {
         for (const cloudEntry of page.entries ?? []) {
@@ -354,11 +365,13 @@ export async function pullCloudChanges(options?: {
             ? Math.max(cursor, Math.floor(page.nextCursor))
             : cursor;
 
-        await db.sync_state.put({
-          key: SYNC_CURSOR_KEY,
-          value: nextCursor,
-          updated_at: nowIso,
-        });
+        if (!isTimelineBootstrap) {
+          await db.sync_state.put({
+            key: SYNC_CURSOR_KEY,
+            value: nextCursor,
+            updated_at: nowIso,
+          });
+        }
 
         if (page.personalTimelineId) {
           await db.sync_state.put({
@@ -366,6 +379,110 @@ export async function pullCloudChanges(options?: {
             value: page.personalTimelineId,
             updated_at: nowIso,
           });
+        }
+
+        if (page.currentUserId) {
+          await db.sync_state.put({
+            key: CURRENT_USER_ID_KEY,
+            value: page.currentUserId,
+            updated_at: nowIso,
+          });
+        }
+
+        // Reconcile cached timelines, detect newly joined shared timelines, and handle revoked access
+        if (!isTimelineBootstrap && Array.isArray(page.timelines)) {
+          const existingLocalTimelines = await db.timelines.toArray();
+          const existingById = new Map(
+            existingLocalTimelines.map((tl) => [tl.id, tl])
+          );
+          const serverTimelineIds = new Set<string>();
+
+          for (const serverTl of page.timelines) {
+            serverTimelineIds.add(serverTl.id);
+            const prev = existingById.get(serverTl.id);
+            if (!serverTl.isPersonal && cursor > 0) {
+              if (!prev) {
+                newlyJoinedSharedTimelineIds.add(serverTl.id);
+              } else {
+                const cachedSharedEntries = await db.entries
+                  .where("timeline_id")
+                  .equals(serverTl.id)
+                  .toArray();
+                const needsAuthorBackfill = cachedSharedEntries.some(
+                  (entry) =>
+                    entry.deleted_at === null &&
+                    entry.server_version !== null &&
+                    !entry.author_name
+                );
+                if (needsAuthorBackfill) {
+                  newlyJoinedSharedTimelineIds.add(serverTl.id);
+                }
+              }
+            }
+
+            await db.timelines.put({
+              id: serverTl.id,
+              owner_id: serverTl.ownerId,
+              title: serverTl.title,
+              description: serverTl.description ?? null,
+              is_personal: serverTl.isPersonal,
+              role: serverTl.role,
+              member_count: prev?.member_count ?? 1,
+              entry_count: prev?.entry_count ?? 0,
+              access_revoked: false,
+              updated_at: serverTl.updatedAt,
+              synced_at: nowIso,
+            });
+          }
+
+          // Any previously synced shared timeline absent from server response has revoked access
+          for (const localTl of existingLocalTimelines) {
+            if (localTl.is_personal || serverTimelineIds.has(localTl.id)) {
+              continue;
+            }
+            if (!localTl.access_revoked) {
+              await db.timelines.update(localTl.id, {
+                access_revoked: true,
+                synced_at: nowIso,
+              });
+            }
+
+            // Block pending local mutations for the revoked timeline while preserving local entries
+            const revokedEntries = await db.entries
+              .where("timeline_id")
+              .equals(localTl.id)
+              .toArray();
+            const revokedEntryIds = new Set(revokedEntries.map((e) => e.id));
+
+            const pendingMuts = await db.sync_mutations
+              .where("status")
+              .anyOf(["pending", "processing"])
+              .toArray();
+
+            for (const mut of pendingMuts) {
+              const payloadTlId =
+                typeof mut.payload?.timelineId === "string"
+                  ? mut.payload.timelineId
+                  : null;
+              if (
+                payloadTlId === localTl.id ||
+                (mut.entity_type === "entry" && revokedEntryIds.has(mut.entity_id))
+              ) {
+                await db.sync_mutations.update(mut.id, {
+                  status: "failed",
+                  next_retry_at: null,
+                  last_error:
+                    "Access to this shared timeline was revoked. Local copy preserved.",
+                  updated_at: nowIso,
+                });
+                if (mut.entity_type === "entry") {
+                  await db.entries.update(mut.entity_id, {
+                    sync_state: "sync_failed",
+                  });
+                }
+              }
+            }
+          }
         }
       }
     );
@@ -382,6 +499,22 @@ export async function pullCloudChanges(options?: {
 
     if (!page.hasMore) {
       break;
+    }
+  }
+
+  // Bootstrap any newly joined shared timelines from cursor=0 so pre-existing shared entries arrive immediately
+  if (!isTimelineBootstrap && newlyJoinedSharedTimelineIds.size > 0) {
+    for (const newTimelineId of newlyJoinedSharedTimelineIds) {
+      const boot = await pullCloudChanges({
+        db,
+        pageLimit,
+        maxPages,
+        fetchImpl: fetchFn,
+        bootstrapTimelineId: newTimelineId,
+      });
+      entriesApplied += boot.entriesApplied;
+      attachmentsApplied += boot.attachmentsApplied;
+      conflictsDetected += boot.conflictsDetected;
     }
   }
 

@@ -3,6 +3,7 @@ import { v4 as uuidv4 } from "uuid";
 import type {
   LocalEntryAttachment,
   LocalJournalEntry,
+  LocalTimelineRecord,
 } from "@/lib/types/journal";
 import type {
   SyncConflictRecord,
@@ -18,6 +19,7 @@ import {
   MEMORA_DB_SCHEMA_V3,
   MEMORA_DB_SCHEMA_V4,
   MEMORA_DB_SCHEMA_V5,
+  MEMORA_DB_SCHEMA_V6,
 } from "./schema";
 
 export const DEFAULT_LOCAL_STORAGE_SCOPE = "local";
@@ -55,6 +57,7 @@ export class MemoraDatabase extends Dexie {
   sync_conflicts!: EntityTable<SyncConflictRecord, "id">;
   sync_state!: EntityTable<SyncStateRecord, "key">;
   tags!: EntityTable<LocalTagRecord, "id">;
+  timelines!: EntityTable<LocalTimelineRecord, "id">;
 
   constructor(databaseName: string = MEMORA_DB_NAME) {
     super(databaseName);
@@ -222,6 +225,18 @@ export class MemoraDatabase extends Dexie {
           }
         }
       });
+
+    this.version(6).stores({
+      entries: MEMORA_DB_SCHEMA_V6.entries,
+      attachments: MEMORA_DB_SCHEMA_V6.attachments,
+      security: MEMORA_DB_SCHEMA_V6.security,
+      meta: MEMORA_DB_SCHEMA_V6.meta,
+      sync_mutations: MEMORA_DB_SCHEMA_V6.sync_mutations,
+      sync_conflicts: MEMORA_DB_SCHEMA_V6.sync_conflicts,
+      sync_state: MEMORA_DB_SCHEMA_V6.sync_state,
+      tags: MEMORA_DB_SCHEMA_V6.tags,
+      timelines: MEMORA_DB_SCHEMA_V6.timelines,
+    });
   }
 }
 

@@ -1,5 +1,5 @@
 export const MEMORA_DB_NAME = "memora_local_db";
-export const MEMORA_DB_VERSION = 5;
+export const MEMORA_DB_VERSION = 6;
 export const MAX_ATTACHMENTS_PER_ENTRY = 5;
 
 /**
@@ -81,4 +81,25 @@ export const MEMORA_DB_SCHEMA_V5 = {
   sync_conflicts: "id, entry_id, resolved_at, created_at",
   sync_state: "key",
   tags: "id, &name_lower, name, updated_at, deleted_at",
+} as const;
+
+/**
+ * IndexedDB store index definitions for Dexie v6 (Phase 9 — Collaboration).
+ *
+ * Adds:
+ * - `timelines`: cached personal + shared timeline metadata & last-known roles for offline switching.
+ */
+export const MEMORA_DB_SCHEMA_V6 = {
+  entries:
+    "id, entry_date, updated_at, created_at, sync_state, visibility, deleted_at, timeline_id, *tags",
+  attachments:
+    "id, entry_id, sort_order, created_at, deleted_at, upload_state, [entry_id+sort_order]",
+  security: "id",
+  meta: "key",
+  sync_mutations:
+    "id, entity_id, entity_type, status, next_retry_at, created_at, [entity_type+entity_id], [status+next_retry_at]",
+  sync_conflicts: "id, entry_id, resolved_at, created_at",
+  sync_state: "key",
+  tags: "id, &name_lower, name, updated_at, deleted_at",
+  timelines: "id, is_personal, role, access_revoked, updated_at",
 } as const;

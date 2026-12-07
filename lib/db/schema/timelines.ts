@@ -22,6 +22,7 @@ export const timelines = pgTable(
       .notNull()
       .references(() => users.id, { onDelete: "restrict" }),
     title: text("title").notNull(),
+    description: text("description"),
     isPersonal: boolean("is_personal").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()

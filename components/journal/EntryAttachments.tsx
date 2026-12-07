@@ -35,6 +35,7 @@ interface EntryAttachmentsProps {
   onReorder?: (orderedIds: string[]) => void;
   onRetryUpload?: (attachmentId: string) => void;
   disabled?: boolean;
+  readOnly?: boolean;
 }
 
 function getAttachmentStatusMeta(
@@ -162,6 +163,7 @@ export function EntryAttachments({
   onReorder,
   onRetryUpload,
   disabled = false,
+  readOnly = false,
 }: EntryAttachmentsProps) {
   const hydrated = useHydrated();
   const onlineRaw = useOnlineStatus();
@@ -295,7 +297,7 @@ export function EntryAttachments({
                     <span className="truncate">{statusMeta.label}</span>
                   </span>
 
-                  {isFailed && onRetryUpload && (
+                  {isFailed && onRetryUpload && !readOnly && (
                     <button
                       type="button"
                       disabled={disabled}
@@ -315,7 +317,7 @@ export function EntryAttachments({
                   </span>
 
                   <div className="flex items-center gap-0.5">
-                    {onReorder && attachments.length > 1 && (
+                    {!readOnly && onReorder && attachments.length > 1 && (
                       <>
                         <button
                           type="button"
@@ -352,20 +354,22 @@ export function EntryAttachments({
                       <Download className="size-3.5" aria-hidden="true" />
                     </button>
 
-                    <button
-                      type="button"
-                      disabled={disabled}
-                      onClick={() => {
-                        if (activeLightbox?.id === attachment.id) {
-                          closeLightbox();
-                        }
-                        onRemove(attachment.id);
-                      }}
-                      aria-label={`Remove photo ${index + 1}`}
-                      className="inline-flex size-7 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-status-failed-soft hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
-                    >
-                      <Trash2 className="size-3.5" aria-hidden="true" />
-                    </button>
+                    {!readOnly && (
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() => {
+                          if (activeLightbox?.id === attachment.id) {
+                            closeLightbox();
+                          }
+                          onRemove(attachment.id);
+                        }}
+                        aria-label={`Remove photo ${index + 1}`}
+                        className="inline-flex size-7 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-status-failed-soft hover:text-destructive focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                      >
+                        <Trash2 className="size-3.5" aria-hidden="true" />
+                      </button>
+                    )}
                   </div>
                 </div>
               </div>

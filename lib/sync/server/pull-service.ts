@@ -10,6 +10,7 @@ import {
   tags,
   timelineMembers,
   timelines,
+  users,
   type MemoraPgDatabase,
 } from "@/lib/db/index";
 import { AuthorizationError } from "@/lib/auth/timeline-access";
@@ -17,6 +18,7 @@ import type {
   SyncPullResponse,
   SyncServerAttachmentPayload,
   SyncServerEntryPayload,
+  SyncServerTimelinePayload,
 } from "@/lib/sync/sync-types";
 import type { SyncPullQuery } from "@/lib/validation/sync";
 import type { SyncActor } from "./push-service";
@@ -76,10 +78,24 @@ export async function processSyncPull(
     targetTimelineIds = Array.from(timelineMap.keys());
   }
 
+  const authorizedTimelines: SyncServerTimelinePayload[] = authorizedRows.map(
+    ({ timeline, membership }) => ({
+      id: timeline.id,
+      ownerId: timeline.ownerId,
+      title: timeline.title,
+      description: timeline.description ?? null,
+      isPersonal: timeline.isPersonal,
+      role: membership.role,
+      updatedAt: timeline.updatedAt.toISOString(),
+    })
+  );
+
   if (targetTimelineIds.length === 0) {
     return {
       entries: [],
       attachments: [],
+      timelines: authorizedTimelines,
+      currentUserId: actor.id,
       nextCursor: query.cursor,
       hasMore: false,
       serverTime: new Date().toISOString(),
@@ -136,8 +152,13 @@ export async function processSyncPull(
   if (entryIds.length > 0) {
     const [entryRows, userTagLinks, entryAttachmentRows] = await Promise.all([
       database
-        .select()
+        .select({
+          entry: entries,
+          authorDisplayName: users.displayName,
+          authorEmail: users.email,
+        })
         .from(entries)
+        .leftJoin(users, eq(users.id, entries.authorId))
         .where(
           and(
             inArray(entries.id, entryIds),
@@ -168,13 +189,17 @@ export async function processSyncPull(
       tagsByEntry.set(link.entryId, bucket);
     }
 
-    for (const entry of entryRows) {
+    for (const row of entryRows) {
+      const entry = row.entry;
       const timeline = timelineMap.get(entry.timelineId);
       if (!timeline) continue;
+      const authorName =
+        row.authorDisplayName?.trim() || row.authorEmail?.trim() || null;
       pulledEntries.push({
         id: entry.id,
         timelineId: entry.timelineId,
         authorId: entry.authorId,
+        authorName,
         title: entry.title,
         bodyMarkdown: entry.bodyMarkdown,
         entryDate: entry.entryDate,
@@ -246,6 +271,8 @@ export async function processSyncPull(
   return {
     entries: pulledEntries,
     attachments: Array.from(pulledAttachmentsMap.values()),
+    timelines: authorizedTimelines,
+    currentUserId: actor.id,
     nextCursor,
     hasMore,
     serverTime: new Date().toISOString(),

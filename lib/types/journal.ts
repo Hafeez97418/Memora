@@ -12,6 +12,22 @@ export type SaveStatus = "idle" | "saving" | "saved_locally" | "save_failed";
 
 export type EntryVisibility = "private" | "shared";
 
+export type LocalTimelineRole = "owner" | "contributor" | "viewer";
+
+export interface LocalTimelineRecord {
+  id: string;
+  owner_id: string;
+  title: string;
+  description: string | null;
+  is_personal: boolean;
+  role: LocalTimelineRole;
+  member_count: number;
+  entry_count: number;
+  access_revoked: boolean;
+  updated_at: string;
+  synced_at: string;
+}
+
 export type AttachmentUploadState =
   | "local_only"
   | "pending_upload"
@@ -47,6 +63,10 @@ export interface LocalJournalEntry {
   visibility?: EntryVisibility;
   timeline_id?: string | null;
   timeline_name?: string | null;
+  /** Canonical PostgreSQL author UUID (populated on create/pull for Contributor UI ownership cues) */
+  author_id?: string | null;
+  /** Display name (or fallback email) of the entry author for shared timelines */
+  author_name?: string | null;
 }
 
 /**
@@ -96,7 +116,10 @@ export interface JournalEntry {
   attachmentCount?: number;
   syncStatus: SyncState;
   visibility: EntryVisibility;
+  timelineId?: string | null;
   timelineName?: string;
+  authorId?: string;
+  authorName?: string;
 }
 
 export interface SharedTimeline {

@@ -1,0 +1,507 @@
+# Phase 9: Collaboration — Implementation Tasks T40–T41
+
+You are working on **Memora**, an offline-first collaborative journaling application built with Next.js App Router, TypeScript, Dexie.js, Neon PostgreSQL, Drizzle ORM, Auth.js, and the existing synchronization architecture.
+
+Implement Phase 9:
+
+- **T40. Build shared timelines and invitation system.**
+- **T41. Implement Contributor and Viewer permissions.**
+
+Your task is to inspect the existing codebase, understand the architecture implemented in Phases 1–8, and integrate collaboration without breaking existing functionality.
+
+Do not blindly introduce new tables or duplicate existing models. Reuse the existing database schema, authentication, authorization, local storage, and synchronization infrastructure wherever possible.
+
+---
+
+## 1. Mandatory architecture rules
+
+Before implementation:
+
+1. Inspect the existing Drizzle schema and migrations.
+2. Inspect `TIMELINES`, `TIMELINE_MEMBERS`, `USERS`, `ENTRIES`, and related tables.
+3. Inspect Auth.js session handling and existing authorization helpers.
+4. Inspect the Phase 6 synchronization APIs and mutation queue.
+5. Inspect the Dexie database and current timeline/entry models.
+6. Inspect existing dashboard, sidebar, settings, and journal UI.
+
+Preserve these architectural principles:
+
+- Dexie remains the primary source of truth for local journal operations.
+- PostgreSQL remains the authoritative source for shared membership, permissions, invitations, and cloud data.
+- All server-side authorization derives the user ID from the Auth.js session.
+- Never trust a client-supplied user ID, role, or timeline ownership claim.
+- Shared content must synchronize through the existing Phase 6 synchronization architecture.
+- Do not introduce a separate synchronization mechanism for collaboration.
+- Preserve offline access to locally available journal data.
+- Do not expose private timeline data to unauthorized members.
+
+## 2. T40 — Shared timelines
+
+### A. Timeline creation
+
+Allow authenticated users to create multiple timelines.
+
+Each timeline should support:
+
+- Name
+- Optional description
+- Owner
+- Creation timestamp
+- Updated timestamp
+- Personal/shared classification
+- Membership information
+
+Requirements:
+
+1. Every user must retain their existing personal timeline.
+2. Creating a shared timeline must not modify or convert the personal timeline.
+3. The creator automatically becomes the owner.
+4. Create the timeline and its owner membership transactionally.
+5. Validate timeline names and descriptions using Zod.
+6. Prevent unauthorized timeline creation or modification.
+7. Preserve existing personal journal behavior.
+
+### B. Timeline switching
+
+Implement a timeline selector in the existing workspace UI.
+
+Users should be able to:
+
+- View timelines they own.
+- View timelines they have joined.
+- Switch between available timelines.
+- Identify their role in each timeline.
+- Access their personal timeline easily.
+
+Requirements:
+
+- Display timeline name and role.
+- Load the selected timeline's entries from Dexie.
+- Maintain clear separation between personal and shared timeline data.
+- Do not accidentally display entries belonging to another timeline.
+- Handle loading, empty, offline, and access-revoked states.
+- Ensure the selected timeline survives refresh where appropriate.
+
+### C. Invitation system
+
+Implement an invitation workflow for shared timelines.
+
+The owner should be able to invite another registered user using their email address.
+
+Invitation lifecycle:
+
+`pending → accepted`
+
+Also support:
+
+`pending → revoked`
+
+`pending → expired`
+
+Requirements:
+
+1. Only timeline owners can issue invitations.
+2. Owners can choose the invited user's role: Contributor or Viewer.
+3. Invitations must reference a specific timeline.
+4. Store the inviter, invitee, assigned role, creation timestamp, expiration timestamp, and status.
+5. Generate cryptographically secure, unpredictable invitation tokens.
+6. Store only a secure hash of the invitation token in the database.
+7. Never expose the stored token hash to clients.
+8. Set a reasonable expiration period, such as seven days.
+9. Prevent duplicate active invitations to the same email for the same timeline.
+10. Prevent users from inviting themselves.
+11. Prevent invitations to users who are already members.
+12. Validate email addresses and all request payloads with Zod.
+
+### D. Invitation acceptance
+
+Implement invitation acceptance.
+
+Requirements:
+
+- The invited user must authenticate before accepting.
+- Verify that the authenticated user's email matches the invitation email.
+- Verify that the invitation token is valid, unexpired, and pending.
+- Create the timeline membership transactionally.
+- Mark the invitation as accepted in the same transaction.
+- Prevent token reuse.
+- Prevent duplicate memberships.
+- Reject revoked, expired, or already accepted invitations.
+- Do not allow an invitee to change their assigned role during acceptance.
+
+If email delivery infrastructure already exists, integrate it. Otherwise, implement the secure invitation creation and acceptance flow with a clear development-only way to retrieve invitation links. Do not pretend an email has been sent when no delivery provider is configured.
+
+### E. Invitation management
+
+Owners should be able to:
+
+- View pending invitations.
+- Revoke pending invitations.
+- See accepted members.
+- See each member's role.
+- Change member roles.
+- Remove members, subject to ownership protections.
+
+Invitees should be able to:
+
+- View their pending invitations.
+- Accept invitations.
+- Decline invitations.
+
+Do not allow ordinary members to manage invitations belonging to timelines they do not own.
+
+---
+
+## 3. T41 — Contributor and Viewer permissions
+
+Implement role-based access control using the existing `TIMELINE_MEMBERS` table.
+
+The supported roles are:
+
+- Owner
+- Contributor
+- Viewer
+
+### A. Permission matrix
+
+Enforce the following permissions consistently across UI, APIs, database operations, and synchronization.
+
+| Action | Owner | Contributor | Viewer |
+|---|---|---|---|
+| View timeline | Yes | Yes | Yes |
+| Read entries | Yes | Yes | Yes |
+| Create entries | Yes | Yes | No |
+| Edit own entries | Yes | Yes | No |
+| Edit another member's entries | Yes | No | No |
+| Delete own entries | Yes | Yes | No |
+| Delete another member's entries | Yes | No | No |
+| Manage timeline details | Yes | No | No |
+| Invite members | Yes | No | No |
+| Change member roles | Yes | No | No |
+| Remove members | Yes | No | No |
+| Delete timeline | Yes | No | No |
+
+Important:
+
+- Contributors may create entries and edit/delete only entries they authored.
+- Owners can manage all entries within their timeline.
+- Viewers have read-only access.
+- Only owners can manage membership and invitations.
+- Do not allow an owner to accidentally remove or demote themselves through ordinary member-management operations.
+- Personal timelines must remain owner-only unless the existing product architecture explicitly supports sharing them. Do not silently weaken personal timeline privacy.
+
+### B. Server-side authorization
+
+Create or extend reusable authorization helpers.
+
+Examples of intended responsibilities:
+
+- Verify authenticated user.
+- Verify timeline membership.
+- Retrieve the user's current role.
+- Verify entry belongs to the requested timeline.
+- Verify entry ownership for contributor operations.
+- Verify owner-only operations.
+
+Use these helpers in every relevant server route and server action.
+
+Critical security requirements:
+
+1. Never trust a role sent by the browser.
+2. Never trust an `author_id` supplied by the browser.
+3. Never trust a client-supplied timeline owner ID.
+4. Derive the acting user's ID from the authenticated session.
+5. Check membership and role on every protected server operation.
+6. Prevent insecure direct object reference vulnerabilities.
+7. Return appropriate HTTP status codes:
+   - 401: unauthenticated
+   - 403: authenticated but unauthorized
+   - 404: resource unavailable or intentionally concealed
+   - 400/422: invalid input
+8. Avoid leaking private timeline information in error responses.
+
+Do not rely on frontend button visibility for security.
+
+### C. Entry ownership
+
+Ensure every shared entry has:
+
+- A timeline ID.
+- An author/user ID.
+- Creation and update timestamps.
+- Version information.
+- Soft-deletion metadata where applicable.
+
+When creating an entry:
+
+- Derive the author ID from the authenticated session.
+- Associate it with the selected timeline.
+- Verify the user has permission to create entries in that timeline.
+
+When editing or deleting an entry:
+
+- Verify the entry belongs to the timeline.
+- Verify the current user's role.
+- For contributors, verify the entry author matches the authenticated user.
+- For owners, permit management of all entries.
+
+Do not allow changing an entry's author ID through ordinary edit requests.
+
+### D. Synchronization integration
+
+Integrate collaboration with the existing Phase 6 synchronization system.
+
+Requirements:
+
+1. Push operations must revalidate current timeline membership and permissions.
+2. Pull operations must return only timelines and entries the authenticated user can access.
+3. A contributor must not push edits to another contributor's entry.
+4. A viewer must not push create, update, or delete mutations.
+5. Owner-only operations must remain owner-only even if a client manually constructs an API request.
+6. Membership changes must take effect on subsequent server requests.
+7. A removed member must not continue accessing shared data through synchronization APIs.
+8. Do not trust stale role information cached in Dexie.
+9. Handle revoked access and pending local mutations safely.
+10. Never silently upload pending mutations after the user loses permission.
+
+When access is revoked:
+
+- Stop synchronization for that timeline.
+- Mark pending mutations as blocked or rejected with a clear reason.
+- Preserve the user's local data according to the existing offline-data policy.
+- Do not automatically delete locally stored journal content.
+- Clearly distinguish local access from current cloud authorization.
+
+When a member's role changes, refresh permissions before allowing further cloud mutations.
+
+### E. UI integration
+
+Implement collaboration UI consistent with Memora's existing visual design.
+
+Add the following where appropriate:
+
+**Timeline selector**
+- List personal and shared timelines.
+- Show the user's role.
+- Provide a create-timeline action.
+
+**Timeline settings**
+- Edit timeline name and description.
+- View members.
+- Display member roles.
+- Manage invitations.
+- Change roles.
+- Remove members.
+
+**Invite member dialog**
+- Email input.
+- Role selection: Contributor or Viewer.
+- Invitation confirmation.
+- Validation and error feedback.
+
+**Invitation page**
+- Display invitation details.
+- Show timeline name and inviter.
+- Accept or decline.
+- Handle expired, revoked, and invalid invitations.
+
+**Entry permissions**
+- Hide unavailable actions where appropriate.
+- Viewers should not see active create/edit/delete controls.
+- Contributors should not see edit/delete controls on entries they do not own.
+- Owners can manage all timeline entries.
+
+The UI must reflect permissions, but the server remains the enforcement authority.
+
+---
+
+## 4. Database and migration requirements
+
+Inspect the existing schema before making changes.
+
+If an invitation table is missing, add one through a Drizzle migration.
+
+A possible structure:
+
+`TIMELINE_INVITATIONS`
+
+- id
+- timeline_id
+- inviter_id
+- invitee_email
+- role
+- token_hash
+- status
+- expires_at
+- accepted_at
+- revoked_at
+- created_at
+- updated_at
+
+Add appropriate:
+
+- Foreign keys
+- Unique constraints
+- Indexes
+- Role/status validation
+- Cascading or restricted deletion behavior
+
+Use transactions for invitation acceptance, membership creation, and role changes.
+
+Do not reset the database or destroy existing user, timeline, entry, or attachment data.
+
+If the current schema already supports these fields, reuse it rather than creating duplicate structures.
+
+---
+
+## 5. Offline-first behavior
+
+Collaboration must not compromise Memora's offline-first design.
+
+Requirements:
+
+- Personal timeline operations must continue working offline.
+- Previously synchronized shared entries may remain readable offline.
+- Shared timeline writes may be queued locally when offline, subject to the user's last-known permissions.
+- Server authorization must be checked again when mutations are pushed.
+- Never represent an offline permission check as guaranteed current authorization.
+- Show when membership or permissions cannot be verified.
+- Handle access revocation during offline periods.
+- Do not create duplicate invitations or memberships during retries.
+
+Do not make ordinary local journal editing dependent on an active network connection.
+
+---
+
+## 6. Security and edge cases
+
+Explicitly test:
+
+- User A cannot access User B's private timeline.
+- Contributor A cannot edit Contributor B's entries.
+- Viewer cannot create, edit, or delete entries through direct API requests.
+- Contributor cannot invite users through direct API requests.
+- Contributor cannot change roles.
+- Removed members cannot pull new shared data.
+- Revoked invitations cannot be accepted.
+- Expired invitations cannot be accepted.
+- Invitation tokens cannot be reused.
+- Email mismatch prevents acceptance.
+- Duplicate invitations are handled safely.
+- Duplicate memberships cannot be created.
+- Concurrent invitation acceptance does not create duplicate memberships.
+- Owners cannot accidentally remove or demote themselves.
+- A user cannot access a timeline by guessing its ID.
+- A stale local role cannot authorize a cloud mutation.
+- Existing personal timelines remain private.
+
+Use database transactions and appropriate constraints to protect against race conditions.
+
+---
+
+## 7. Testing and acceptance criteria
+
+Add automated tests for:
+
+**Timeline creation**
+- Create shared timeline.
+- Creator becomes owner.
+- Personal timeline remains unchanged.
+- Invalid timeline data is rejected.
+
+**Invitations**
+- Create invitation.
+- Accept valid invitation.
+- Reject invalid/expired/revoked token.
+- Reject email mismatch.
+- Reject duplicate invitation.
+- Revoke invitation.
+- Verify transactional behavior.
+
+**Permissions**
+- Owner permissions.
+- Contributor permissions.
+- Viewer permissions.
+- Entry author restrictions.
+- Direct API authorization.
+- Removed member access.
+
+**Synchronization**
+- Contributor creates an entry.
+- Contributor cannot edit another user's entry.
+- Viewer mutations are rejected.
+- Removed member cannot pull new data.
+- Permission changes take effect.
+- Offline pending mutations are handled safely after access revocation.
+
+**Regression**
+- Personal journal CRUD still works.
+- Existing offline behavior still works.
+- Existing authentication still works.
+- Existing synchronization still works.
+- Existing attachments and ZIP export still work.
+- Existing dashboard, calendar, search, and tag features still work.
+
+Run:
+
+- TypeScript checks.
+- ESLint.
+- Production build.
+- Relevant unit and integration tests.
+- Browser tests for the collaboration workflow.
+
+Do not claim tests passed unless they were actually executed.
+
+---
+
+## 8. Scope restrictions
+
+Do not:
+
+- Replace Auth.js.
+- Replace Dexie.
+- Replace Drizzle or Neon.
+- Rewrite the synchronization architecture.
+- Introduce a second invitation or membership system.
+- Expose private journal data.
+- Implement end-to-end encryption as part of this phase.
+- Add public timeline discovery.
+- Add anonymous invitations.
+- Implement real-time collaborative editing or simultaneous Tiptap editing.
+- Redesign unrelated application screens.
+- Remove existing personal journaling functionality.
+
+Real-time collaborative editing is explicitly out of scope. Shared entries should synchronize using the existing version/conflict-resolution system.
+
+---
+
+## 9. Final completion report
+
+After implementation, provide a report containing:
+
+1. Files created and modified.
+2. Database schema changes and migrations.
+3. New API routes and their authorization rules.
+4. Invitation lifecycle implementation.
+5. Permission enforcement details.
+6. Synchronization changes.
+7. UI changes.
+8. Tests executed and their actual results.
+9. Any remaining limitations.
+10. Manual steps required to verify the workflow.
+
+Include a concise manual test scenario:
+
+- User A creates a shared timeline.
+- User A invites User B as Contributor.
+- User B accepts the invitation.
+- User B creates an entry.
+- User A can edit User B's entry.
+- User A invites User C as Viewer.
+- User C can read entries but cannot create or modify them.
+- User A removes User B.
+- User B can no longer access or synchronize the shared timeline.
+
+**Implementation priority: security and data integrity first, invitation workflow second, UI polish third.**
+
+Do not mark Phase 9 complete until the server-side permission checks and synchronization restrictions have been tested through actual API requests, not merely through the UI.

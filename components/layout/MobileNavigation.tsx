@@ -26,6 +26,8 @@ import {
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { useAppLock } from "@/components/security/AppLockProvider";
 import { SidebarSyncStrip } from "@/components/sync/SidebarSyncStrip";
+import { TimelineSelector } from "@/components/timelines/TimelineSelector";
+import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
 import { MemoraBrand } from "./MemoraBrand";
 import {
   PRIMARY_NAV_ITEMS,
@@ -48,6 +50,8 @@ export function MobileNavigation() {
   const { user, status, isOnlineAuthenticated, isSigningOut, signOut } =
     useUserSession();
   const { summary: lockSummary, lockNow } = useAppLock();
+  const timelinesCtx = useOptionalTimelines();
+  const pendingInviteCount = timelinesCtx?.pendingInvitations.length ?? 0;
 
   const [openedAtPathname, setOpenedAtPathname] = React.useState<string | null>(
     null
@@ -98,7 +102,7 @@ export function MobileNavigation() {
               </SheetDescription>
             </SheetHeader>
 
-            <div className="px-4 pt-4 pb-3">
+            <div className="flex flex-col gap-2.5 px-4 pt-4 pb-3">
               <Button
                 render={
                   <Link href="/journal/new" onClick={() => setOpen(false)} />
@@ -109,6 +113,7 @@ export function MobileNavigation() {
                 <PenLine data-icon="inline-start" />
                 New entry
               </Button>
+              <TimelineSelector onAfterSelect={() => setOpen(false)} />
             </div>
 
             <nav
@@ -142,7 +147,17 @@ export function MobileNavigation() {
                           )}
                           aria-hidden="true"
                         />
-                        <span className="truncate">{item.label}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {item.label}
+                        </span>
+                        {item.href === "/shared" && pendingInviteCount > 0 && (
+                          <span
+                            aria-label={`${pendingInviteCount} pending`}
+                            className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground"
+                          >
+                            {pendingInviteCount}
+                          </span>
+                        )}
                       </Link>
                     </li>
                   );
@@ -180,7 +195,17 @@ export function MobileNavigation() {
                           )}
                           aria-hidden="true"
                         />
-                        <span className="truncate">{item.label}</span>
+                        <span className="min-w-0 flex-1 truncate">
+                          {item.label}
+                        </span>
+                        {item.href === "/shared" && pendingInviteCount > 0 && (
+                          <span
+                            aria-label={`${pendingInviteCount} pending`}
+                            className="inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-[11px] font-semibold leading-none text-primary-foreground"
+                          >
+                            {pendingInviteCount}
+                          </span>
+                        )}
                       </Link>
                     </li>
                   );

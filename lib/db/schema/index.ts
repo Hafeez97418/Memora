@@ -7,4 +7,5 @@ export * from "./tags";
 export * from "./entry-tags";
 export * from "./sync-changes";
 export * from "./sync-mutation-receipts";
+export * from "./timeline-invitations";
 export * from "./relations";

@@ -11,8 +11,10 @@ import {
   AlertTriangle,
   ArrowLeft,
   Calendar,
+  Eye,
   MapPin,
   Plus,
+  User,
   X,
 } from "lucide-react";
 import type {
@@ -55,9 +57,13 @@ import { ImageUploader } from "./ImageUploader";
 import { SaveIndicator } from "./SaveIndicator";
 import { SyncStatus } from "./SyncStatus";
 import { DeleteEntryDialog } from "./DeleteEntryDialog";
-import { VisibilitySelector } from "@/components/security/VisibilitySelector";
+import {
+  VisibilitySelector,
+  type VisibilityDestination,
+} from "@/components/security/VisibilitySelector";
 import { useOptionalSync } from "@/components/sync/SyncProvider";
 import { useOptionalUserSession } from "@/components/auth/UserSessionProvider";
+import { useOptionalTimelines } from "@/components/timelines/TimelineProvider";
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -69,6 +75,8 @@ interface DraftSnapshot {
   bodyMarkdown: string;
   tags: string[];
   visibility: EntryVisibility;
+  timelineId: string | null;
+  timelineName: string | null;
 }
 
 interface JournalEditorProps {
@@ -92,10 +100,94 @@ export function JournalEditor({
   const hydrated = useHydrated();
   const sync = useOptionalSync();
   const userSession = useOptionalUserSession();
+  const timelinesCtx = useOptionalTimelines();
   const storageScope = userSession?.storageScope ?? "local";
   const isStorageReady = userSession?.isStorageReady ?? true;
   const { tags: catalogTags } = useTags();
   const todayIso = hydrated ? getTodayIsoDate() : "";
+
+  const writableTimelines = React.useMemo(
+    () =>
+      (timelinesCtx?.sharedTimelines ?? []).filter(
+        (tl) =>
+          !tl.is_personal &&
+          !tl.access_revoked &&
+          (tl.role === "owner" || tl.role === "contributor")
+      ),
+    [timelinesCtx?.sharedTimelines]
+  );
+
+  // If creating a new entry while a writable shared timeline is active, start in that shared timeline;
+  // otherwise default to Private — Only Me.
+  const initialWritableSharedTimeline =
+    !initialEntry &&
+    timelinesCtx &&
+    !timelinesCtx.isPersonalSelected &&
+    timelinesCtx.selectedTimeline &&
+    !timelinesCtx.selectedTimeline.is_personal &&
+    !timelinesCtx.selectedTimeline.access_revoked &&
+    (timelinesCtx.selectedTimeline.role === "owner" ||
+      timelinesCtx.selectedTimeline.role === "contributor")
+      ? timelinesCtx.selectedTimeline
+      : null;
+
+  const currentAccountId = timelinesCtx?.currentAccountId ?? null;
+
+  // Determine entry-level RBAC read-only state for existing shared entries
+  const readOnlyReason = React.useMemo<string | null>(() => {
+    if (!initialEntry || initialEntry.visibility !== "shared" || !initialEntry.timeline_id) {
+      return null;
+    }
+    const tl = timelinesCtx?.sharedTimelines.find(
+      (item) => item.id === initialEntry.timeline_id
+    );
+    if (!tl) return null;
+    if (tl.access_revoked) {
+      return "Your access to this shared timeline has been revoked. Your local copy is preserved here in read-only mode.";
+    }
+    if (tl.role === "viewer") {
+      return "You have Viewer access on this shared timeline. Entries are read-only.";
+    }
+    if (
+      tl.role === "contributor" &&
+      initialEntry.author_id &&
+      currentAccountId &&
+      initialEntry.author_id !== currentAccountId
+    ) {
+      return "As a Contributor, you can read all entries in this timeline and edit or delete only your own entries.";
+    }
+    return null;
+  }, [initialEntry, timelinesCtx?.sharedTimelines, currentAccountId]);
+
+  const isReadOnly = Boolean(readOnlyReason);
+  const isReadOnlyRef = React.useRef<boolean>(isReadOnly);
+  React.useEffect(() => {
+    isReadOnlyRef.current = isReadOnly;
+  }, [isReadOnly]);
+
+  const currentAccountIdRef = React.useRef<string | null>(currentAccountId);
+  React.useEffect(() => {
+    currentAccountIdRef.current = currentAccountId;
+  }, [currentAccountId]);
+
+  const currentAuthorDisplayName =
+    userSession?.user?.name?.trim() || userSession?.user?.email?.trim() || null;
+  const currentAuthorNameRef = React.useRef<string | null>(
+    currentAuthorDisplayName
+  );
+  React.useEffect(() => {
+    currentAuthorNameRef.current = currentAuthorDisplayName;
+  }, [currentAuthorDisplayName]);
+
+  const entryAuthorName =
+    initialEntry?.author_name?.trim() ||
+    (!initialEntry ? currentAuthorDisplayName : null);
+  const isAuthoredByCurrentUser = Boolean(
+    currentAccountId &&
+      ((initialEntry?.author_id &&
+        initialEntry.author_id === currentAccountId) ||
+        !initialEntry)
+  );
 
   // Stable client-side UUID generated lazily on first client write (avoids SSR crypto prerender errors)
   const entryIdRef = React.useRef<string | null>(initialEntry?.id ?? null);
@@ -124,11 +216,30 @@ export function JournalEditor({
   );
   const [tags, setTags] = React.useState<string[]>(initialEntry?.tags ?? []);
   const [tagInput, setTagInput] = React.useState<string>("");
-  const [visibility, setVisibility] = React.useState<EntryVisibility>(
-    initialEntry?.visibility === "shared" && initialEntry.timeline_id
-      ? "shared"
-      : "private"
-  );
+  const [visibility, setVisibility] = React.useState<EntryVisibility>(() => {
+    if (initialEntry) {
+      return initialEntry.visibility === "shared" && initialEntry.timeline_id
+        ? "shared"
+        : "private";
+    }
+    return initialWritableSharedTimeline ? "shared" : "private";
+  });
+  const [timelineId, setTimelineId] = React.useState<string | null>(() => {
+    if (initialEntry) {
+      return initialEntry.visibility === "shared"
+        ? (initialEntry.timeline_id ?? null)
+        : null;
+    }
+    return initialWritableSharedTimeline?.id ?? null;
+  });
+  const [timelineName, setTimelineName] = React.useState<string | null>(() => {
+    if (initialEntry) {
+      return initialEntry.visibility === "shared"
+        ? (initialEntry.timeline_name ?? null)
+        : null;
+    }
+    return initialWritableSharedTimeline?.title ?? null;
+  });
 
   const [localAttachments, setLocalAttachments] = React.useState<
     LocalEntryAttachment[]
@@ -189,10 +300,23 @@ export function JournalEditor({
     bodyJson: initialEntry?.body_json ?? EMPTY_TIPTAP_DOC,
     bodyMarkdown: initialEntry?.body_markdown ?? "",
     tags: initialEntry?.tags ?? [],
-    visibility:
-      initialEntry?.visibility === "shared" && initialEntry.timeline_id
+    visibility: initialEntry
+      ? initialEntry.visibility === "shared" && initialEntry.timeline_id
+        ? "shared"
+        : "private"
+      : initialWritableSharedTimeline
         ? "shared"
         : "private",
+    timelineId: initialEntry
+      ? initialEntry.visibility === "shared"
+        ? (initialEntry.timeline_id ?? null)
+        : null
+      : (initialWritableSharedTimeline?.id ?? null),
+    timelineName: initialEntry
+      ? initialEntry.visibility === "shared"
+        ? (initialEntry.timeline_name ?? null)
+        : null
+      : (initialWritableSharedTimeline?.title ?? null),
   });
 
   const attachmentCountRef = React.useRef<number>(attachments.length);
@@ -202,7 +326,7 @@ export function JournalEditor({
 
   const persistSnapshotNow = React.useCallback(
     async (forceCreate = false): Promise<boolean> => {
-      if (isDeletedRef.current) return false;
+      if (isDeletedRef.current || isReadOnlyRef.current) return false;
 
       if (debounceTimerRef.current) {
         clearTimeout(debounceTimerRef.current);
@@ -245,7 +369,13 @@ export function JournalEditor({
               body_json: snapshot.bodyJson,
               body_markdown: snapshot.bodyMarkdown,
               tags: snapshot.tags,
-              visibility: "private",
+              visibility: snapshot.visibility,
+              timeline_id:
+                snapshot.visibility === "shared" ? snapshot.timelineId : null,
+              timeline_name:
+                snapshot.visibility === "shared" ? snapshot.timelineName : null,
+              author_id: currentAccountIdRef.current,
+              author_name: currentAuthorNameRef.current,
             });
             persistedRef.current = true;
             if (isMountedRef.current) {
@@ -269,6 +399,10 @@ export function JournalEditor({
               body_markdown: snapshot.bodyMarkdown,
               tags: snapshot.tags,
               visibility: snapshot.visibility,
+              timeline_id:
+                snapshot.visibility === "shared" ? snapshot.timelineId : null,
+              timeline_name:
+                snapshot.visibility === "shared" ? snapshot.timelineName : null,
             });
           }
 
@@ -303,7 +437,7 @@ export function JournalEditor({
   );
 
   const scheduleAutosave = React.useCallback(() => {
-    if (isDeletedRef.current) return;
+    if (isDeletedRef.current || isReadOnlyRef.current) return;
     dirtyRef.current = true;
 
     if (debounceTimerRef.current) {
@@ -331,10 +465,11 @@ export function JournalEditor({
       }),
       Placeholder.configure({
         placeholder:
-          "Begin writing your note… Everything saves privately on this device.",
+          "Begin writing your note… Everything saves locally on this device.",
       }),
     ],
     content: initialEntry?.body_json ?? EMPTY_TIPTAP_DOC,
+    editable: !isReadOnly,
     immediatelyRender: false,
     editorProps: {
       attributes: {
@@ -343,6 +478,7 @@ export function JournalEditor({
       },
     },
     onUpdate: ({ editor: activeEditor }) => {
+      if (isReadOnlyRef.current) return;
       const json = activeEditor.getJSON();
       const markdown = tiptapJsonToMarkdown(json);
       const plainText = activeEditor.getText().trim();
@@ -359,6 +495,12 @@ export function JournalEditor({
       flushIfDirty();
     },
   });
+
+  React.useEffect(() => {
+    if (editor && editor.isEditable !== !isReadOnly) {
+      editor.setEditable(!isReadOnly);
+    }
+  }, [editor, isReadOnly]);
 
   // Flush pending edits on visibility change, page hide, or component unmount
   React.useEffect(() => {
@@ -598,6 +740,7 @@ export function JournalEditor({
   };
 
   const handleDeleteEntry = async () => {
+    if (isReadOnlyRef.current) return;
     setIsDeleting(true);
     setDeleteError(null);
     isDeletedRef.current = true;
@@ -634,6 +777,20 @@ export function JournalEditor({
     }
   };
 
+  const handleDestinationChange = (destination: VisibilityDestination) => {
+    if (isReadOnly) return;
+    setVisibility(destination.visibility);
+    setTimelineId(destination.timelineId);
+    setTimelineName(destination.timelineName);
+    latestDraftRef.current = {
+      ...latestDraftRef.current,
+      visibility: destination.visibility,
+      timelineId: destination.timelineId,
+      timelineName: destination.timelineName,
+    };
+    scheduleAutosave();
+  };
+
   return (
     <div className="mx-auto flex w-full max-w-[740px] flex-col gap-5">
       {/* Top quiet navigation & status bar */}
@@ -652,23 +809,20 @@ export function JournalEditor({
         <div className="flex flex-wrap items-center gap-2">
           <VisibilitySelector
             visibility={visibility}
-            timelineName={initialEntry?.timeline_name}
-            disabled={isDeleting}
-            onChangeVisibility={(nextVisibility) => {
-              setVisibility(nextVisibility);
-              latestDraftRef.current = {
-                ...latestDraftRef.current,
-                visibility: nextVisibility,
-              };
-              scheduleAutosave();
-            }}
+            timelineId={timelineId}
+            timelineName={timelineName ?? initialEntry?.timeline_name}
+            writableTimelines={writableTimelines}
+            disabled={isDeleting || isReadOnly}
+            onChangeDestination={handleDestinationChange}
           />
 
-          <SaveIndicator
-            status={saveStatus}
-            errorMessage={saveError}
-            onRetry={() => void persistSnapshotNow(true)}
-          />
+          {!isReadOnly && (
+            <SaveIndicator
+              status={saveStatus}
+              errorMessage={saveError}
+              onRetry={() => void persistSnapshotNow(true)}
+            />
+          )}
 
           {isPersisted && initialEntry?.sync_state && (
             <SyncStatus
@@ -680,7 +834,7 @@ export function JournalEditor({
             />
           )}
 
-          {isPersisted && (
+          {isPersisted && !isReadOnly && (
             <DeleteEntryDialog
               entryTitle={title}
               attachmentCount={attachments.length}
@@ -690,6 +844,22 @@ export function JournalEditor({
           )}
         </div>
       </div>
+
+      {isReadOnly && readOnlyReason && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-[10px] border border-border bg-secondary/50 px-4 py-3 text-sm text-text-secondary"
+        >
+          <Eye
+            className="mt-0.5 size-4 shrink-0 text-text-muted"
+            aria-hidden="true"
+          />
+          <div className="flex flex-col gap-0.5">
+            <p className="font-medium text-foreground">Read-only entry</p>
+            <p className="text-xs leading-relaxed">{readOnlyReason}</p>
+          </div>
+        </div>
+      )}
 
       {initialEntry?.id &&
         sync?.conflicts.some((c) => c.entry_id === initialEntry.id) && (
@@ -761,9 +931,10 @@ export function JournalEditor({
                 id="journal-entry-date"
                 type="date"
                 value={entryDate}
+                disabled={isReadOnly}
                 onChange={(event) => handleDateChange(event.target.value)}
                 onBlur={flushIfDirty}
-                className="min-h-9 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium text-text-secondary transition-colors hover:border-border hover:bg-secondary/50 focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-ring/35"
+                className="min-h-9 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium text-text-secondary transition-colors hover:border-border hover:bg-secondary/50 focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-ring/35 disabled:pointer-events-none disabled:opacity-75"
               />
             </label>
 
@@ -780,18 +951,33 @@ export function JournalEditor({
                 id="journal-entry-location"
                 type="text"
                 value={locationName}
+                disabled={isReadOnly}
                 onChange={(event) => handleLocationChange(event.target.value)}
                 onBlur={flushIfDirty}
-                placeholder="Add location…"
+                placeholder={isReadOnly ? "No location" : "Add location…"}
                 maxLength={200}
-                className="min-h-9 w-36 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] text-text-secondary placeholder:text-text-muted transition-colors hover:border-border hover:bg-secondary/50 focus:w-48 focus:border-primary focus:bg-surface focus:text-foreground focus:outline-none focus:ring-2 focus:ring-ring/35 sm:w-44"
+                className="min-h-9 w-36 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] text-text-secondary placeholder:text-text-muted transition-colors hover:border-border hover:bg-secondary/50 focus:w-48 focus:border-primary focus:bg-surface focus:text-foreground focus:outline-none focus:ring-2 focus:ring-ring/35 disabled:pointer-events-none disabled:opacity-75 sm:w-44"
               />
             </label>
           </div>
 
-          <span className="text-xs text-text-muted">
-            {wordCount} {wordCount === 1 ? "word" : "words"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2.5 text-xs text-text-muted">
+            {visibility === "shared" && entryAuthorName && (
+              <span
+                aria-label={`Written by ${entryAuthorName}`}
+                className="inline-flex items-center gap-1.5 rounded-full bg-secondary/75 px-2.5 py-1 text-xs font-medium text-text-secondary"
+              >
+                <User className="size-3 shrink-0 text-text-muted" aria-hidden="true" />
+                <span>
+                  By {entryAuthorName}
+                  {isAuthoredByCurrentUser ? " (You)" : ""}
+                </span>
+              </span>
+            )}
+            <span>
+              {wordCount} {wordCount === 1 ? "word" : "words"}
+            </span>
+          </div>
         </div>
 
         {/* Minimal title input */}
@@ -800,24 +986,29 @@ export function JournalEditor({
           onChange={handleTitleChange}
           onBlur={flushIfDirty}
           onEnterKey={() => editor?.commands.focus("start")}
+          disabled={isReadOnly}
         />
 
-        {/* Compact secondary formatting toolbar */}
-        <EditorToolbar
-          editor={editor}
-          attachmentCount={attachments.length}
-          isUploadingImage={isUploadingImage}
-          onTriggerImageUpload={() => fileInputRef.current?.click()}
-        />
+        {/* Compact secondary formatting toolbar (hidden in read-only mode) */}
+        {!isReadOnly && (
+          <>
+            <EditorToolbar
+              editor={editor}
+              attachmentCount={attachments.length}
+              isUploadingImage={isUploadingImage}
+              onTriggerImageUpload={() => fileInputRef.current?.click()}
+            />
 
-        <ImageUploader
-          inputRef={fileInputRef}
-          remainingSlots={MAX_ATTACHMENTS_PER_ENTRY - attachments.length}
-          disabled={isUploadingImage || isDeleting}
-          error={imageError}
-          onDismissError={() => setImageError(null)}
-          onFilesSelected={handleFilesSelected}
-        />
+            <ImageUploader
+              inputRef={fileInputRef}
+              remainingSlots={MAX_ATTACHMENTS_PER_ENTRY - attachments.length}
+              disabled={isUploadingImage || isDeleting}
+              error={imageError}
+              onDismissError={() => setImageError(null)}
+              onFilesSelected={handleFilesSelected}
+            />
+          </>
+        )}
 
         <Separator />
 
@@ -836,84 +1027,93 @@ export function JournalEditor({
               onReorder={handleReorderAttachments}
               onRetryUpload={handleRetryAttachmentUpload}
               disabled={isUploadingImage || isDeleting}
+              readOnly={isReadOnly}
             />
           </>
         )}
 
         {/* Quiet optional tags row */}
-        <Separator />
-        <div className="flex flex-wrap items-center gap-2">
-          {tags.map((tag) => (
-            <Badge
-              key={tag}
-              variant="secondary"
-              className="gap-1 pr-1"
-            >
-              <span>#{tag}</span>
-              <button
-                type="button"
-                onClick={() => handleRemoveTag(tag)}
-                aria-label={`Remove tag ${tag}`}
-                className="inline-flex size-4 items-center justify-center rounded-sm text-text-muted hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
-            </Badge>
-          ))}
+        {(tags.length > 0 || !isReadOnly) && (
+          <>
+            <Separator />
+            <div className="flex flex-wrap items-center gap-2">
+              {tags.map((tag) => (
+                <Badge
+                  key={tag}
+                  variant="secondary"
+                  className={isReadOnly ? "gap-1" : "gap-1 pr-1"}
+                >
+                  <span>#{tag}</span>
+                  {!isReadOnly && (
+                    <button
+                      type="button"
+                      onClick={() => handleRemoveTag(tag)}
+                      aria-label={`Remove tag ${tag}`}
+                      className="inline-flex size-4 items-center justify-center rounded-sm text-text-muted hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                    >
+                      <X className="size-3" aria-hidden="true" />
+                    </button>
+                  )}
+                </Badge>
+              ))}
 
-          {tags.length < 20 && (
-            <form
-              onSubmit={(event) => {
-                event.preventDefault();
-                handleAddTag(tagInput);
-              }}
-              className="inline-flex items-center gap-1"
-            >
-              <label htmlFor="entry-tag-input" className="sr-only">
-                Add tag
-              </label>
-              <input
-                id="entry-tag-input"
-                type="text"
-                value={tagInput}
-                onChange={(event) => setTagInput(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "," || event.key === "Enter") {
+              {!isReadOnly && tags.length < 20 && (
+                <form
+                  onSubmit={(event) => {
                     event.preventDefault();
                     handleAddTag(tagInput);
-                  }
-                }}
-                placeholder="Add tag…"
-                maxLength={60}
-                className="h-8 w-28 rounded-md border border-transparent bg-transparent px-2 text-xs text-foreground placeholder:text-text-muted focus:border-border focus:bg-secondary/40 focus:outline-none"
-              />
-              {tagInput.trim().length > 0 && (
-                <button
-                  type="submit"
-                  aria-label="Add tag"
-                  className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-foreground"
+                  }}
+                  className="inline-flex items-center gap-1"
                 >
-                  <Plus className="size-3.5" aria-hidden="true" />
-                </button>
+                  <label htmlFor="entry-tag-input" className="sr-only">
+                    Add tag
+                  </label>
+                  <input
+                    id="entry-tag-input"
+                    type="text"
+                    value={tagInput}
+                    onChange={(event) => setTagInput(event.target.value)}
+                    onKeyDown={(event) => {
+                      if (event.key === "," || event.key === "Enter") {
+                        event.preventDefault();
+                        handleAddTag(tagInput);
+                      }
+                    }}
+                    placeholder="Add tag…"
+                    maxLength={60}
+                    className="h-8 w-28 rounded-md border border-transparent bg-transparent px-2 text-xs text-foreground placeholder:text-text-muted focus:border-border focus:bg-secondary/40 focus:outline-none"
+                  />
+                  {tagInput.trim().length > 0 && (
+                    <button
+                      type="submit"
+                      aria-label="Add tag"
+                      className="inline-flex size-7 items-center justify-center rounded-md border border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-foreground"
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </form>
               )}
-            </form>
-          )}
-        </div>
+            </div>
 
-        {tagSuggestions.length > 0 && tags.length < 20 && (
-          <div className="flex flex-wrap items-center gap-1.5">
-            <span className="text-[11px] text-text-muted">Existing tags:</span>
-            {tagSuggestions.map((suggested) => (
-              <button
-                key={suggested.id}
-                type="button"
-                onClick={() => handleAddTag(suggested.name)}
-                className="inline-flex items-center rounded-md border border-border bg-secondary/50 px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-accent hover:text-accent-foreground"
-              >
-                +#{suggested.name}
-              </button>
-            ))}
-          </div>
+            {!isReadOnly && tagSuggestions.length > 0 && tags.length < 20 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] text-text-muted">
+                  Existing tags:
+                </span>
+                {tagSuggestions.map((suggested) => (
+                  <button
+                    key={suggested.id}
+                    type="button"
+                    onClick={() => handleAddTag(suggested.name)}
+                    className="inline-flex items-center rounded-md border border-border bg-secondary/50 px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-accent hover:text-accent-foreground"
+                  >
+                    +#{suggested.name}
+                  </button>
+                ))}
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

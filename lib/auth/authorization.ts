@@ -4,6 +4,7 @@ import { NextResponse } from "next/server";
 import { db, type MemoraPgDatabase, type TimelineRole } from "@/lib/db/index";
 import { auth } from "@/lib/auth/auth";
 import { ensureUserAndPersonalTimeline } from "@/lib/services/personal-timeline";
+import { CollaborationError } from "@/lib/services/collaboration-service";
 import { ValidationError } from "@/lib/validation/common";
 import {
   AuthorizationError,
@@ -151,6 +152,18 @@ export function apiErrorResponse(error: unknown): NextResponse {
   }
 
   if (error instanceof AuthorizationError) {
+    return NextResponse.json(
+      {
+        error: {
+          code: error.code,
+          message: error.message,
+        },
+      },
+      { status: error.statusCode, headers: { "Cache-Control": "no-store" } }
+    );
+  }
+
+  if (error instanceof CollaborationError) {
     return NextResponse.json(
       {
         error: {

@@ -1,0 +1,138 @@
+# Memora — Phase 9 Completion Report (T40–T41: Collaboration, Invitations & RBAC)
+
+## 1. Files Created and Modified
+
+### Created
+- Database & Migration:
+  - `lib/db/schema/timeline-invitations.ts` — `invitation_status` enum and `timeline_invitations` table.
+  - `drizzle/0003_add_collaboration_invitations.sql` & `drizzle/meta/0003_snapshot.json` — applied to live Neon PostgreSQL.
+- Services & API Routes:
+  - `lib/services/collaboration-service.ts` — transactional timeline, member, and hashed-token invitation services.
+  - `app/api/timelines/[timelineId]/members/route.ts` (`GET`)
+  - `app/api/timelines/[timelineId]/members/[memberId]/route.ts` (`PATCH`, `DELETE`)
+  - `app/api/timelines/[timelineId]/invitations/route.ts` (`GET`, `POST`)
+  - `app/api/timelines/[timelineId]/invitations/[invitationId]/route.ts` (`DELETE`)
+  - `app/api/invitations/route.ts` (`GET`)
+  - `app/api/invitations/[token]/route.ts` (`GET`)
+  - `app/api/invitations/[token]/accept/route.ts` (`POST`)
+  - `app/api/invitations/[token]/decline/route.ts` (`POST`)
+- UI & State:
+  - `components/timelines/TimelineProvider.tsx` — offline-first Dexie timelines context, active timeline switcher state, pending invitations, canonical `currentAccountId`.
+  - `components/timelines/TimelineSelector.tsx` — workspace timeline switcher dialog.
+  - `components/shared/TimelineSettingsDialog.tsx` — owner settings, invite form with copyable `/invitations/<token>` link, member role/removal controls, pending invite revocation, timeline deletion.
+  - `components/shared/InvitationAcceptView.tsx` & `app/invitations/[token]/page.tsx` — invitation preview, accept, and decline page.
+- Tests:
+  - `tests/collaboration-rbac.test.ts` — live Neon integration tests for shared timelines, invitation security, RBAC matrix, and sync push/pull enforcement.
+
+### Modified
+- Schema & Auth/Validation: `lib/db/schema/timelines.ts`, `lib/db/schema/index.ts`, `drizzle/meta/_journal.json`, `lib/validation/timelines.ts`, `lib/auth/authorization.ts`.
+- Local Dexie & Sync: `lib/types/journal.ts`, `lib/db/schema.ts` (Dexie v6 `timelines` store), `lib/db/database.ts`, `lib/db/entry-repository.ts`, `lib/sync/sync-types.ts`, `lib/sync/server/pull-service.ts`, `lib/sync/server/push-service.ts`, `lib/sync/pull-changes.ts`.
+- UI & Navigation: `app/(workspace)/layout.tsx`, `components/layout/Sidebar.tsx`, `components/layout/MobileNavigation.tsx`, `components/shared/SharedTimelinesWorkspace.tsx`, `components/security/VisibilitySelector.tsx`, `components/journal/JournalWorkspace.tsx`, `components/journal/JournalFeed.tsx`, `components/journal/JournalEditor.tsx`, `components/journal/EntryAttachments.tsx`, `components/auth/LoginForm.tsx`, `package.json` (`test:collab`).
+
+---
+
+## 2. Database Schema Changes and Migrations
+
+- **`timelines`**: added nullable `description text`.
+- **`timeline_invitations`** (migration `0003_add_collaboration_invitations.sql`, verified with `bun run db:check` and applied via `bun run db:migrate` without data loss):
+  - `id` (UUID PK), `timeline_id` (FK -> `timelines.id` ON DELETE CASCADE), `inviter_id` (FK -> `users.id` ON DELETE CASCADE), `invitee_email` (text, normalized lowercase), `role` (`timeline_role`, CHECK `role IN ('contributor', 'viewer')`), `token_hash` (SHA-256 hex, UNIQUE), `status` (`invitation_status`: `pending | accepted | revoked | declined | expired`), `expires_at`, `accepted_at`, `revoked_at`, `created_at`, `updated_at`.
+  - Partial unique index `timeline_invitations_pending_email_uidx` on `(timeline_id, lower(invitee_email)) WHERE status = 'pending'` prevents duplicate active pending invitations.
+  - Existing `timeline_members` unique constraint `(timeline_id, user_id)` and soft-delete (`deleted_at`) semantics were reused for memberships and revocations.
+
+---
+
+## 3. New / Updated API Routes and Authorization Rules
+
+All routes authenticate via `requireAuthenticatedAccount()`, validate inputs with Zod, never trust client-supplied `userId`/`authorId`/`role`, and return `Cache-Control: no-store`.
+
+- `GET /api/timelines` — authenticated user's active personal & shared timelines with role and counts.
+- `POST /api/timelines` — authenticated user creates a shared timeline (`isPersonal = false`), atomically becoming `owner`.
+- `GET /api/timelines/[timelineId]` — active member (`owner | contributor | viewer`); personal timelines strictly owner-only.
+- `PATCH /api/timelines/[timelineId]` — `owner` only (title/description).
+- `DELETE /api/timelines/[timelineId]` — `owner` only; personal timelines rejected (`403`).
+- `GET /api/timelines/[timelineId]/members` — active member (`owner | contributor | viewer`).
+- `PATCH /api/timelines/[timelineId]/members/[memberId]` — `owner` only; cannot demote self (`400`) or modify personal timeline (`403`).
+- `DELETE /api/timelines/[timelineId]/members/[memberId]` — `owner` only; soft-revokes membership; cannot remove self (`400`).
+- `GET /api/timelines/[timelineId]/invitations` — `owner` only.
+- `POST /api/timelines/[timelineId]/invitations` — `owner` only on non-personal timelines; blocks self-invite (`400`), already-active member (`409`), and duplicate active pending invite (`409`).
+- `DELETE /api/timelines/[timelineId]/invitations/[invitationId]` — `owner` only (revokes pending invitation).
+- `GET /api/invitations` — authenticated user's pending invitations matching their email.
+- `GET /api/invitations/[token]` — authenticated user preview (returns `emailMatches` and `canAccept`; never exposes `tokenHash`).
+- `POST /api/invitations/[token]/accept` — authenticated user whose email matches `invitee_email` (`403` on mismatch; `410` on expired/revoked/declined/already accepted).
+- `POST /api/invitations/[token]/decline` — authenticated user whose email matches `invitee_email`.
+
+---
+
+## 4. Invitation Lifecycle Implementation
+
+1. Owner creates an invitation (`contributor` or `viewer`) -> server generates a 32-byte cryptographically random `base64url` token, stores only its SHA-256 `token_hash` with a 7-day `expires_at`, and returns a one-time `/invitations/<token>` path with `emailDeliveryConfigured: false`.
+2. Invitee opens the copyable link or views the Pending Invitations card on `/shared`. Unauthenticated visitors are redirected through `/login?callbackUrl=/invitations/<token>`.
+3. Acceptance runs inside a single PostgreSQL transaction using an atomic conditional transition (`UPDATE timeline_invitations SET status = 'accepted', accepted_at = now() WHERE id = $1 AND status = 'pending' AND expires_at > now() RETURNING id`). Under concurrent requests, only one succeeds while all others fail with `410`, preventing token reuse and duplicate memberships.
+4. Accepted users receive strictly `invitation.role` via upsert/reactivation on `timeline_members` (preserving existing `(timeline_id, user_id)` uniqueness). Revoked, expired, and declined invitations are permanently non-acceptable (`410`).
+
+---
+
+## 5. Permission Enforcement Details
+
+- **Server Authority (`lib/auth/timeline-access.ts`, `collaboration-service.ts`, REST routes, Sync services)**:
+  - **Owner**: full read/create/edit/delete on all entries in their timeline (preserving original `author_id` on edits), plus member/invitation/timeline management.
+  - **Contributor**: read all entries in the timeline, create new entries (server assigns `author_id = account.id`), edit/delete **only** entries where `entry.author_id === account.id`; denied (`403`) on other members' entries and on member/invitation/timeline management.
+  - **Viewer**: read-only on timeline and entries; denied (`403`) on entry create/update/delete and management routes.
+  - **Outsider / Revoked member**: denied (`404`/`403`); personal timelines strictly enforced `owner_id === user_id && role === 'owner'`.
+- **Client UI**: reflects live/cached role (hiding create/edit/delete controls for Viewers, non-author Contributors, and revoked timelines; locking Tiptap via `editable: false`) while treating the server as the sole enforcement authority.
+
+---
+
+## 6. Synchronization Changes
+
+- **Dexie v6 (`timelines` store)**: caches authorized personal & shared timelines (`role`, `access_revoked`, metadata) and canonical `current_user_id` inside `sync_state` per account-scoped IndexedDB database.
+- **Server Pull (`lib/sync/server/pull-service.ts`)**: returns live `timelines` (with current server roles) and `currentUserId`; strictly filters changes to active memberships (`timeline_members.deleted_at IS NULL`) and active timelines. Removed members receive zero post-revocation entries.
+- **Server Push (`lib/sync/server/push-service.ts`)**: re-validates live timeline role and entry `author_id` on every push (including moves across timelines), never mutates `author_id`, and rejects unauthorized or revoked mutations with `status: "rejected", retryable: false`.
+- **Client Pull (`lib/sync/pull-changes.ts`)**: reconciles `db.timelines`, automatically bootstraps entries (`cursor=0&timelineId=<id>`) when joining a new shared timeline, and flags removed shared timelines as `access_revoked: true` (marking queued mutations for revoked timelines as `failed` while preserving already-synced local copies offline in read-only mode).
+
+---
+
+## 7. UI Changes
+
+- **Timeline Switcher**: mounted `TimelineProvider` in `app/(workspace)/layout.tsx` and `TimelineSelector` in `Sidebar` and `MobileNavigation` (with pending-invitation count badge on Shared Timelines).
+- **Shared Timelines Hub (`/shared`)**: replaced Phase 5 preview with full `SharedTimelinesWorkspace` (pending invitations Accept/Decline, Create Shared Timeline dialog, owned/joined timeline cards, `TimelineSettingsDialog`, and recent shared entries).
+- **Invitation Route (`/invitations/[token]`)**: sign-in handoff, role summary, email-mismatch warning, Accept/Decline actions, and clear status handling for expired/revoked/used/invalid tokens.
+- **Journal & Editor**:
+  - `JournalWorkspace` / `JournalFeed` scope entries to the active timeline (`My journal` vs selected shared timeline), show role/revoked notices, and replace `New entry` with `Read-only (Viewer)` or `Local read-only` when non-writable.
+  - `VisibilitySelector` supports switching between `Private — Only Me` (default) and writable shared timelines.
+  - `JournalEditor` / `EntryAttachments` enforce read-only UI for Viewers, Contributors viewing another author's entry, and revoked timelines while keeping photo lightbox and download available.
+
+---
+
+## 8. Tests Executed and Actual Results
+
+- `bunx next typegen && bunx tsc --noEmit`: **Passed** (0 errors).
+- `bun run lint`: **Passed** (0 errors, 0 warnings).
+- `bun run db:check`: **Passed** (Drizzle schema and migrations consistent).
+- `bun run db:migrate`: **Passed** (migration `0003_add_collaboration_invitations.sql` applied cleanly to Neon).
+- `bun run build`: **Passed** (all 23 routes built cleanly under Next.js 16.5 with `cacheComponents` & `partialPrefetching`; 0 dropped segments).
+- `bun run test:collab` (`tests/collaboration-rbac.test.ts` against live Neon): **4/4 passed, 0 failed** — shared timeline CRUD & personal-timeline protection, hashed token storage, self/duplicate/role/email-mismatch/revoke/expire/decline guards, concurrent double-acceptance race safety, full Owner/Contributor/Viewer/Outsider RBAC matrix, and sync push/pull RBAC + post-revocation isolation.
+- `bun run test:unit` (`tests/validation.test.ts`): **7/7 passed, 0 failed**.
+- `bun run test:org` (`tests/phase8-organization.test.ts`): **4/4 passed, 0 failed**.
+- **3-user Playwright E2E Browser + HTTP API Test** (`verify_phase9_e2e.mjs` against `next start` on `127.0.0.1:3110` + live Neon): **7/7 checks passed, 0 console/page errors** — Owner creates shared timeline & invites Contributor/Viewer via UI; Contributor accepts via `/invitations/<token>`, creates & syncs shared entry; Viewer accepts, verifies read-only UI (disabled title, hidden delete, non-editable Tiptap) AND server `403`/`rejected` on direct `POST /entries`, `PATCH /entries`, `POST /api/v1/sync/push`; Owner edits Contributor's entry & removes Contributor; revoked Contributor sees access-revoked banner with local copy preserved and server sync push rejected.
+
+---
+
+## 9. Remaining Limitations
+
+- **No outbound email provider configured**: creating an invitation generates a secure one-time `/invitations/<token>` link (displayed cleanly for copy-and-share) and also appears in the invitee's in-app Pending Invitations list on `/shared` once signed in; Memora explicitly states that email delivery is not configured.
+- **No real-time collaborative editing**: by design (out of scope for Phase 9), concurrent edits to the same shared entry resolve via the existing Phase 6 version-check and conflict-resolution dialog.
+- **Offline role freshness**: while offline, UI permissions use the last synced `db.timelines` role; actual authorization is always re-verified by the server on the next sync or API request.
+
+---
+
+## 10. Manual Verification Scenario (3 Accounts)
+
+1. **User A (Owner)**: Sign in, open `/shared`, click **New shared timeline**, and create a shared timeline (verify personal journal stays private).
+2. **User A invites User B (Contributor)**: Click **Manage** on the shared timeline, enter User B's email with role **Contributor**, click **Invite**, and copy the `/invitations/<token>` link.
+3. **User B accepts**: Sign in as User B, open the invitation link (or accept from `/shared`), confirm redirect to the shared timeline, and create a new shared entry. Wait for sync status to reach Synced.
+4. **User A edits User B's entry**: Switch to the shared timeline via the sidebar timeline selector as User A, open User B's entry, and edit & save it (verify edit succeeds).
+5. **User A invites User C (Viewer)**: Invite User C as **Viewer**; User C accepts via the invitation link.
+6. **User C read-only check**: As User C, confirm entries are readable, **New entry** is replaced by **Read-only (Viewer)**, opening an entry displays **Read-only entry** with disabled controls, and a direct `POST /api/timelines/<id>/entries` or `PATCH /api/entries/<id>` returns `403`.
+7. **User A removes User B**: Open **Manage** on the shared timeline as User A and remove User B from the member list.
+8. **User B revocation check**: Reload `/journal` as User B -> confirm the **Access revoked** banner appears, previously synced local entries remain readable offline, and new sync pushes or pulls for that timeline are blocked by the server.

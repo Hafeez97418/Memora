@@ -29,6 +29,10 @@ export interface CreateEntryInput {
   entry_date?: string;
   tags?: string[];
   visibility?: EntryVisibility;
+  timeline_id?: string | null;
+  timeline_name?: string | null;
+  author_id?: string | null;
+  author_name?: string | null;
   location_name?: string | null;
   latitude?: number | null;
   longitude?: number | null;
@@ -127,7 +131,10 @@ export function toJournalEntryPreview(
     attachmentCount: activeAttachments.length,
     syncStatus: entry.sync_state,
     visibility: entry.visibility ?? "private",
+    timelineId: entry.timeline_id ?? null,
     timelineName: entry.timeline_name ?? undefined,
+    authorId: entry.author_id ?? undefined,
+    authorName: entry.author_name?.trim() || undefined,
   };
 }
 
@@ -147,6 +154,9 @@ export async function createEntry(
     new Set((input.tags ?? []).map(normalizeTagName).filter(Boolean))
   );
 
+  const isExplicitShared =
+    input.visibility === "shared" && Boolean(input.timeline_id);
+
   const record: LocalJournalEntry = normalizeLocalEntry({
     id: input.id ?? generateClientUuid(),
     title: input.title ?? "",
@@ -163,10 +173,12 @@ export async function createEntry(
     deleted_at: null,
     sync_state: "saved_locally",
     tags: normalizedTags,
-    // Always default new entries to private with no shared timeline assignment
-    visibility: "private",
-    timeline_id: null,
-    timeline_name: null,
+    // Always default new entries to private unless explicitly assigned to a shared timeline
+    visibility: isExplicitShared ? "shared" : "private",
+    timeline_id: isExplicitShared ? (input.timeline_id ?? null) : null,
+    timeline_name: isExplicitShared ? (input.timeline_name ?? null) : null,
+    author_id: input.author_id ?? null,
+    author_name: input.author_name?.trim() || null,
   });
 
   await db.transaction(

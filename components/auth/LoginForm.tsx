@@ -42,7 +42,11 @@ export function LoginForm() {
   const [clientError, setClientError] = React.useState<string | null>(null);
 
   const errorParam = searchParams.get("error");
-  const callbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const rawCallbackUrl = searchParams.get("callbackUrl") || "/dashboard";
+  const callbackUrl =
+    rawCallbackUrl.startsWith("/") && !rawCallbackUrl.startsWith("//")
+      ? rawCallbackUrl
+      : "/dashboard";
   const displayError = clientError ?? getFriendlyAuthError(errorParam);
 
   return (
@@ -92,10 +96,14 @@ export function LoginForm() {
                 .
               </div>
               <Link
-                href="/dashboard"
+                href={callbackUrl}
                 className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-medium text-primary-foreground transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-3 focus-visible:ring-ring/40"
               >
-                <span>Open your journal</span>
+                <span>
+                  {callbackUrl.startsWith("/invitations/")
+                    ? "Continue to invitation"
+                    : "Open your journal"}
+                </span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
             </div>

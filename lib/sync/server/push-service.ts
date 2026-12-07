@@ -10,6 +10,7 @@ import {
   syncMutationReceipts,
   tags,
   timelines,
+  users,
   type MemoraPgDatabase,
 } from "@/lib/db/index";
 import {
@@ -126,9 +127,12 @@ async function loadServerEntrySnapshot(
     .select({
       entry: entries,
       timeline: timelines,
+      authorDisplayName: users.displayName,
+      authorEmail: users.email,
     })
     .from(entries)
     .innerJoin(timelines, eq(timelines.id, entries.timelineId))
+    .leftJoin(users, eq(users.id, entries.authorId))
     .where(eq(entries.id, entryId))
     .limit(1);
 
@@ -148,6 +152,8 @@ async function loadServerEntrySnapshot(
     id: match.entry.id,
     timelineId: match.entry.timelineId,
     authorId: match.entry.authorId,
+    authorName:
+      match.authorDisplayName?.trim() || match.authorEmail?.trim() || null,
     title: match.entry.title,
     bodyMarkdown: match.entry.bodyMarkdown,
     entryDate: match.entry.entryDate,
@@ -408,6 +414,22 @@ async function processSingleMutation(
         if (mutation.operation === "update") {
           const payload = syncEntryPayloadSchema.parse(mutation.payload);
 
+          // If the update moves an entry between timelines, verify permission on destination
+          // and restrict cross-timeline moves to the entry author or destination owner.
+          const destinationTimelineId =
+            payload.timelineId === undefined
+              ? existingEntry.timelineId
+              : (payload.timelineId ?? actor.personalTimelineId);
+
+          if (destinationTimelineId !== existingEntry.timelineId) {
+            await requireTimelineRoleForUser(
+              destinationTimelineId,
+              ["owner", "contributor"],
+              actor.id,
+              txDb
+            );
+          }
+
           // Conflict if server version diverged from client's base_version.
           // Note: Cloud deletions also increment `version`, so a stale local edit
           // against a deleted cloud entry triggers a conflict. When a user explicitly
@@ -441,6 +463,7 @@ async function processSingleMutation(
           const [updated] = await tx
             .update(entries)
             .set({
+              timelineId: destinationTimelineId,
               title: payload.title,
               bodyMarkdown: payload.bodyMarkdown,
               entryDate: payload.entryDate,

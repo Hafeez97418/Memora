@@ -1,6 +1,6 @@
 import Image from "next/image";
 import Link from "next/link";
-import { Lock, Users } from "lucide-react";
+import { Lock, User, Users } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import type { JournalEntry } from "@/lib/types/journal";
@@ -56,12 +56,30 @@ export function EntryPreviewCard({ entry, className }: EntryPreviewCardProps) {
                 <span>Private</span>
               </span>
             ) : (
-              <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-accent-soft-text">
-                <Users className="size-3 shrink-0" aria-hidden="true" />
-                <span className="truncate max-w-[160px] sm:max-w-[220px]">
-                  {entry.timelineName ?? "Shared timeline"}
+              <>
+                <span className="inline-flex min-w-0 items-center gap-1 text-xs font-medium text-accent-soft-text">
+                  <Users className="size-3 shrink-0" aria-hidden="true" />
+                  <span className="truncate max-w-[160px] sm:max-w-[220px]">
+                    {entry.timelineName ?? "Shared timeline"}
+                  </span>
                 </span>
-              </span>
+                {entry.authorName && (
+                  <>
+                    <span aria-hidden="true" className="text-border-strong">
+                      &middot;
+                    </span>
+                    <span
+                      aria-label={`Written by ${entry.authorName}`}
+                      className="inline-flex min-w-0 items-center gap-1 rounded-full bg-secondary/75 px-2 py-0.5 text-xs font-medium text-text-secondary"
+                    >
+                      <User className="size-3 shrink-0 text-text-muted" aria-hidden="true" />
+                      <span className="truncate max-w-[140px] sm:max-w-[180px]">
+                        {entry.authorName}
+                      </span>
+                    </span>
+                  </>
+                )}
+              </>
             )}
           </div>
 

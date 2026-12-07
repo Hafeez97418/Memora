@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { and, desc, eq, gte, inArray, isNull, lte } from "drizzle-orm";
-import { db, entries, entryTags, tags } from "@/lib/db/index";
+import { db, entries, entryTags, tags, users } from "@/lib/db/index";
 import {
   apiErrorResponse,
   requireAuthenticatedAccount,
@@ -47,20 +47,31 @@ export async function GET(
     }
 
     const rows = await db
-      .select()
+      .select({
+        entry: entries,
+        authorDisplayName: users.displayName,
+        authorEmail: users.email,
+      })
       .from(entries)
+      .leftJoin(users, eq(users.id, entries.authorId))
       .where(and(...conditions))
       .orderBy(desc(entries.entryDate), desc(entries.updatedAt))
       .limit(query.limit)
       .offset(query.offset);
 
+    const hydratedEntries = rows.map((row) => ({
+      ...row.entry,
+      authorName:
+        row.authorDisplayName?.trim() || row.authorEmail?.trim() || null,
+    }));
+
     return NextResponse.json(
       {
-        entries: rows,
+        entries: hydratedEntries,
         pagination: {
           limit: query.limit,
           offset: query.offset,
-          count: rows.length,
+          count: hydratedEntries.length,
         },
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
