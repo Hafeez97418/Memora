@@ -14,7 +14,8 @@
     "test:unit": "bun test --conditions=react-server tests/validation.test.ts",
     "test:db": "bun test --timeout 30000 --env-file=.env.local --conditions=react-server tests/database-and-authz.test.ts",
     "test:sync": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/sync-push-pull.test.ts",
-    "test:media": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/cloudinary-media.test.ts"
+    "test:media": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/cloudinary-media.test.ts",
+    "test:org": "bun test tests/phase8-organization.test.ts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",

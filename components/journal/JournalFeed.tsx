@@ -3,131 +3,199 @@
 import * as React from "react";
 import Link from "next/link";
 import { BookOpen, PenLine } from "lucide-react";
-import { cn } from "@/lib/utils";
 import type { JournalEntry } from "@/lib/types/journal";
+import { useHydrated } from "@/lib/hooks/use-hydrated";
+import {
+  DEFAULT_FEED_PAGE_SIZE,
+  extractAvailableMonths,
+  groupEntriesByDateSection,
+  sortEntriesChronologically,
+} from "@/lib/journal/feed-service";
+import { getTodayLocalIsoDate } from "@/lib/journal/calendar-service";
+import {
+  EMPTY_JOURNAL_FILTERS,
+  type JournalFilterCriteria,
+} from "@/lib/tags/tag-types";
+import {
+  countActiveFilters,
+  filterJournalEntries,
+} from "@/lib/tags/filter-entries";
 import { Button } from "@/components/ui/button";
 import { EntryPreviewCard } from "./EntryPreviewCard";
 import { EmptyState } from "@/components/dashboard/EmptyState";
+import { JournalFilters } from "@/components/tags/JournalFilters";
+import { TagManager } from "@/components/tags/TagManager";
+import { ExportDialog } from "@/components/export/ExportDialog";
 
 interface JournalFeedProps {
   entries: JournalEntry[];
 }
 
 export function JournalFeed({ entries }: JournalFeedProps) {
-  const [selectedTag, setSelectedTag] = React.useState<string | null>(null);
-  const [showEmptyPreview, setShowEmptyPreview] = React.useState(false);
+  const hydrated = useHydrated();
+  const [filters, setFilters] = React.useState<JournalFilterCriteria>(
+    EMPTY_JOURNAL_FILTERS
+  );
+  const [visibleLimit, setVisibleLimit] = React.useState(
+    DEFAULT_FEED_PAGE_SIZE
+  );
 
-  const allTags = React.useMemo(() => {
-    const tagSet = new Set<string>();
-    for (const entry of entries) {
-      entry.tags?.forEach((tag) => tagSet.add(tag));
+  const sortedEntries = React.useMemo(
+    () => sortEntriesChronologically(entries),
+    [entries]
+  );
+
+  const availableTags = React.useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of sortedEntries) {
+      for (const tag of entry.tags ?? []) {
+        counts.set(tag, (counts.get(tag) ?? 0) + 1);
+      }
     }
-    return Array.from(tagSet).sort();
-  }, [entries]);
+    return Array.from(counts.entries())
+      .map(([name, count]) => ({ name, count }))
+      .sort((a, b) => a.name.localeCompare(b.name));
+  }, [sortedEntries]);
 
-  const visibleEntries = React.useMemo(() => {
-    if (showEmptyPreview) return [];
-    if (!selectedTag) return entries;
-    return entries.filter((entry) => entry.tags?.includes(selectedTag));
-  }, [entries, selectedTag, showEmptyPreview]);
+  const availableMonths = React.useMemo(
+    () => extractAvailableMonths(sortedEntries),
+    [sortedEntries]
+  );
+
+  const filteredEntries = React.useMemo(
+    () => filterJournalEntries(sortedEntries, filters),
+    [sortedEntries, filters]
+  );
+
+  const paginatedEntries = React.useMemo(
+    () => filteredEntries.slice(0, visibleLimit),
+    [filteredEntries, visibleLimit]
+  );
+
+  const todayIso = hydrated ? getTodayLocalIsoDate() : "2026-01-01";
+  const sections = React.useMemo(
+    () => groupEntriesByDateSection(paginatedEntries, todayIso),
+    [paginatedEntries, todayIso]
+  );
+
+  const activeFilterCount = countActiveFilters(filters);
+  const hasMore = filteredEntries.length > paginatedEntries.length;
+
+  const handleFiltersChange = React.useCallback(
+    (next: JournalFilterCriteria) => {
+      setFilters(next);
+      setVisibleLimit(DEFAULT_FEED_PAGE_SIZE);
+    },
+    []
+  );
 
   return (
-    <div className="flex flex-col gap-8">
+    <div className="flex flex-col gap-7">
       <header className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
         <div className="flex flex-col gap-1.5">
           <h1 className="font-serif text-[30px] leading-[1.18] font-normal tracking-[-0.015em] text-foreground sm:text-[34px]">
             My journal
           </h1>
           <p className="text-[15px] leading-relaxed text-text-secondary">
-            All personal entries in reverse chronological order.
+            {sortedEntries.length}{" "}
+            {sortedEntries.length === 1 ? "entry" : "entries"} in reverse
+            chronological order. Works offline.
           </p>
         </div>
 
-        <Button
-          render={<Link href="/journal/new" />}
-          nativeButton={false}
-          className="w-full sm:w-auto"
-        >
-          <PenLine data-icon="inline-start" />
-          New entry
-        </Button>
+        <div className="flex flex-wrap items-center md:justify-end gap-2">
+          <TagManager />
+          <ExportDialog
+            entries={sortedEntries}
+            filteredEntryIds={
+              activeFilterCount > 0
+                ? filteredEntries.map((e) => e.id)
+                : undefined
+            }
+            availableTags={availableTags.map((t) => t.name)}
+          />
+          <Button
+            render={<Link href="/journal/new" />}
+            nativeButton={false}
+            className="w-full sm:w-auto"
+          >
+            <PenLine data-icon="inline-start" />
+            New entry
+          </Button>
+        </div>
       </header>
 
-      {/* Quiet tag filter bar */}
-      {allTags.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => {
-              setShowEmptyPreview(false);
-              setSelectedTag(null);
-            }}
-            className={cn(
-              "inline-flex min-h-11 sm:min-h-9 items-center rounded-lg border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
-              !selectedTag && !showEmptyPreview
-                ? "border-primary/30 bg-accent text-accent-foreground"
-                : "border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-foreground"
-            )}
-          >
-            All ({entries.length})
-          </button>
-
-          {allTags.map((tag) => {
-            const active = selectedTag === tag && !showEmptyPreview;
-            return (
-              <button
-                key={tag}
-                type="button"
-                onClick={() => {
-                  setShowEmptyPreview(false);
-                  setSelectedTag(active ? null : tag);
-                }}
-                className={cn(
-                  "inline-flex min-h-11 sm:min-h-9 items-center rounded-lg border px-3 text-xs font-medium transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/40",
-                  active
-                    ? "border-primary/30 bg-accent text-accent-foreground"
-                    : "border-border bg-surface text-text-secondary hover:bg-surface-hover hover:text-foreground"
-                )}
-              >
-                #{tag}
-              </button>
-            );
-          })}
-        </div>
+      {sortedEntries.length > 0 && (
+        <JournalFilters
+          filters={filters}
+          onChange={handleFiltersChange}
+          availableTags={availableTags}
+          availableMonths={availableMonths}
+          totalCount={sortedEntries.length}
+          filteredCount={filteredEntries.length}
+        />
       )}
 
-      {visibleEntries.length === 0 ? (
+      {filteredEntries.length === 0 ? (
         <EmptyState
           icon={BookOpen}
           title={
-            selectedTag
-              ? `No entries tagged #${selectedTag}`
+            activeFilterCount > 0
+              ? "No entries match your filters"
               : "Your journal is empty"
           }
           description={
-            selectedTag
-              ? "Try clearing the active tag filter or start a new entry."
+            activeFilterCount > 0
+              ? "Try adjusting or clearing active filters to view your full notebook."
               : "Start your first private note. Everything you write is stored locally first."
           }
           actionLabel="New entry"
           actionHref="/journal/new"
           secondaryActionLabel={
-            selectedTag || showEmptyPreview ? "Show all entries" : undefined
+            activeFilterCount > 0 ? "Clear filters" : undefined
           }
           onSecondaryAction={
-            selectedTag || showEmptyPreview
-              ? () => {
-                  setSelectedTag(null);
-                  setShowEmptyPreview(false);
-                }
+            activeFilterCount > 0
+              ? () => handleFiltersChange({ ...EMPTY_JOURNAL_FILTERS })
               : undefined
           }
         />
       ) : (
-        <div className="flex flex-col gap-3.5">
-          {visibleEntries.map((entry) => (
-            <EntryPreviewCard key={entry.id} entry={entry} />
+        <div className="flex flex-col gap-8">
+          {sections.map((section) => (
+            <section
+              key={section.id}
+              aria-labelledby={`feed-section-${section.id}`}
+              className="flex flex-col gap-3.5"
+            >
+              <h2
+                id={`feed-section-${section.id}`}
+                className="font-serif text-lg font-medium tracking-[-0.01em] text-text-secondary"
+              >
+                {section.label}
+              </h2>
+              <div className="flex flex-col gap-3.5">
+                {section.entries.map((entry) => (
+                  <EntryPreviewCard key={entry.id} entry={entry} />
+                ))}
+              </div>
+            </section>
           ))}
+
+          {hasMore && (
+            <div className="flex justify-center pt-1">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  setVisibleLimit((prev) => prev + DEFAULT_FEED_PAGE_SIZE)
+                }
+              >
+                Show more entries ({filteredEntries.length - paginatedEntries.length}{" "}
+                remaining)
+              </Button>
+            </div>
+          )}
         </div>
       )}
     </div>

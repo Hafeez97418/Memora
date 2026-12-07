@@ -7,6 +7,7 @@ import {
   Clock,
   CloudAlert,
   CloudCheck,
+  Download,
   HardDrive,
   ImageOff,
   RefreshCw,
@@ -17,6 +18,7 @@ import type { LocalEntryAttachment } from "@/lib/types/journal";
 import { formatFileSize } from "@/lib/utils/image-compression";
 import { MAX_ATTACHMENTS_PER_ENTRY } from "@/lib/db/schema";
 import { buildCloudinaryDeliveryUrl } from "@/lib/cloudinary/delivery";
+import { downloadSingleAttachment } from "@/lib/export/zip-export";
 import { useOnlineStatus } from "@/lib/hooks/use-online-status";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
 import {
@@ -335,6 +337,20 @@ export function EntryAttachments({
                         </button>
                       </>
                     )}
+
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      onClick={() => {
+                        void downloadSingleAttachment(attachment).catch(
+                          () => {}
+                        );
+                      }}
+                      aria-label={`Download photo ${index + 1}`}
+                      className="inline-flex size-7 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-surface-hover hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-40"
+                    >
+                      <Download className="size-3.5" aria-hidden="true" />
+                    </button>
 
                     <button
                       type="button"

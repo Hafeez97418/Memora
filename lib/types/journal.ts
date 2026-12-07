@@ -90,6 +90,7 @@ export interface JournalEntry {
   /** Optional ISO timestamp for last edit */
   lastEditedAt?: string;
   tags?: string[];
+  locationName?: string;
   thumbnailUrl?: string;
   thumbnailAlt?: string;
   attachmentCount?: number;

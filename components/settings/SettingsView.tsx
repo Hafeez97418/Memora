@@ -1,7 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { HardDrive, Lock, LogIn, LogOut, Moon, Sun } from "lucide-react";
+import {
+  FileArchive,
+  HardDrive,
+  Lock,
+  LogIn,
+  LogOut,
+  Moon,
+  Sun,
+} from "lucide-react";
 import { useTheme } from "next-themes";
 import { cn } from "@/lib/utils";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -9,8 +17,10 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { useEntries } from "@/lib/hooks/use-entries";
 import { useUserSession } from "@/components/auth/UserSessionProvider";
 import { LocalLockSettings } from "@/components/security/LocalLockSettings";
+import { ExportDialog } from "@/components/export/ExportDialog";
 
 function getInitials(name?: string | null, email?: string | null): string {
   const source = name?.trim() || email?.trim() || "M";
@@ -24,8 +34,13 @@ function getInitials(name?: string | null, email?: string | null): string {
 export function SettingsView() {
   const { resolvedTheme, setTheme } = useTheme();
   const hydrated = useHydrated();
+  const { entries } = useEntries();
   const { user, status, isOnlineAuthenticated, isSigningOut, signOut } =
     useUserSession();
+
+  const availableTags = Array.from(
+    new Set(entries.flatMap((e) => e.tags ?? []))
+  ).sort();
 
   const currentTheme = hydrated ? resolvedTheme : "light";
   const displayName = user?.name || user?.email || "Local notebook";
@@ -200,6 +215,53 @@ export function SettingsView() {
 
       <Separator />
 
+      {/* Export & Backup section (T39) */}
+      <section
+        aria-labelledby="export-settings-heading"
+        className="flex flex-col gap-4"
+      >
+        <div className="flex flex-col gap-1">
+          <h2
+            id="export-settings-heading"
+            className="font-serif text-[22px] font-medium text-foreground"
+          >
+            Export &amp; backup
+          </h2>
+          <p className="text-sm text-text-secondary">
+            Download a portable ZIP archive of your Markdown journal entries and
+            local photographs directly in your browser.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-[10px] border border-border bg-surface p-5">
+          <div className="flex min-w-0 flex-1 items-start gap-3.5">
+            <FileArchive
+              className="mt-0.5 size-4 shrink-0 text-primary"
+              aria-hidden="true"
+            />
+            <div className="flex flex-col gap-1">
+              <p className="text-sm font-medium text-foreground">
+                Client-side ZIP export ({entries.length}{" "}
+                {entries.length === 1 ? "entry" : "entries"})
+              </p>
+              <p className="text-sm leading-relaxed text-text-secondary">
+                Works offline using locally stored entries and compressed photo
+                Blobs, including a structured manifest.json.
+              </p>
+            </div>
+          </div>
+
+          <ExportDialog
+            entries={entries}
+            availableTags={availableTags}
+            triggerVariant="outline"
+            triggerLabel="Export ZIP"
+          />
+        </div>
+      </section>
+
+      <Separator />
+
       {/* Privacy & offline defaults */}
       <section
         aria-labelledby="privacy-settings-heading"
@@ -241,9 +303,9 @@ export function SettingsView() {
               </p>
               <p className="text-sm leading-relaxed text-text-secondary">
                 Entries and compressed photos are saved directly in your
-                browser&apos;s IndexedDB via Dexie.js so you can write, edit,
-                and unlock without an internet connection. Cloud synchronization
-                arrives in Phase 6.
+                account&apos;s isolated browser IndexedDB via Dexie.js so you
+                can write, search, organize, export, and unlock offline, with
+                automatic cloud sync when signed in.
               </p>
             </div>
           </div>

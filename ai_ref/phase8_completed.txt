@@ -1,0 +1,56 @@
+# Memora — Phase 8 Completion Report: Organization & Search (T35–T39)
+
+Date: 2026-12-07 | Workspace: `/home/Hafeez/Desktop/work/memora`
+
+## 1. T35–T39 Completion Status
+- **T35 — Chronological Journal Feed**: Done (Dexie-backed reverse-chronological sort by `entry_date` + `updated_at`, editorial date grouping, incremental pagination, reactive updates).
+- **T36 — Monthly Calendar View**: Done (timezone-safe local calendar grid, prev/next month & Today navigation, leap years & year transitions, per-day entry count badges, date selection).
+- **T37 — Offline Full-Text Search (MiniSearch)**: Done (local indexing of title, Markdown + Tiptap JSON plain text, tags, and location; prefix/partial-word, multi-word, case-insensitive ranking; debounced input, highlighted `<mark>` excerpts, filter integration, zero server requests).
+- **T38 — Local-First Tags & Combined Filters**: Done (Dexie v5 `tags` store with case-insensitive uniqueness, create/rename/delete propagating atomically to affected entries and Phase 6 `sync_mutations`, combined multi-criteria filters).
+- **T39 — Client-Side ZIP Export (JSZip)**: Done (offline-first browser ZIP generation with `manifest.json`, YAML-frontmatter Markdown entries, local binary attachments, date-range/tag/filtered scopes, chunked progress, single-photo download, explicit missing-attachment reporting).
+
+## 2. Dependencies Installed
+None newly installed — `minisearch@7.2.0`, `jszip@3.10.2`, and `date-fns@4.4.0` were already installed in `package.json`.
+
+## 3. Files Created
+- `lib/tags/tag-types.ts`, `lib/tags/tag-repository.ts`, `lib/tags/filter-entries.ts`, `lib/hooks/use-tags.ts`
+- `lib/journal/feed-service.ts`, `lib/journal/calendar-service.ts`
+- `lib/search/search-types.ts`, `lib/search/text-extractor.ts`, `lib/search/search-index.ts`, `lib/search/search-service.ts`
+- `lib/export/export-types.ts`, `lib/export/markdown-export.ts`, `lib/export/zip-export.ts`
+- `components/tags/JournalFilters.tsx`, `components/tags/TagManager.tsx`, `components/export/ExportDialog.tsx`
+- `tests/phase8-organization.test.ts`
+
+## 4. Files Modified
+- `lib/db/schema.ts`, `lib/db/database.ts` (Dexie v5 `tags` table + lossless upgrade backfill)
+- `lib/types/journal.ts`, `lib/db/entry-repository.ts`, `lib/sync/pull-changes.ts` (normalized tag syncing, `locationName` on preview, loop-free pull tag backfill)
+- `components/journal/JournalFeed.tsx`, `components/calendar/JournalCalendarView.tsx`, `components/search/SearchEntriesView.tsx`
+- `components/journal/JournalEditor.tsx` (optional `location_name` field + `useTags()` suggestions)
+- `components/journal/EntryAttachments.tsx` (single-photo offline download action)
+- `components/settings/SettingsView.tsx` (Export & backup section + updated offline-sync copy)
+- `package.json` (`test:org` script)
+
+## 5. Feature Architecture Summary
+- **Feed (T35)**: `lib/journal/feed-service.ts` sorts strictly by `entry_date` DESC then `lastEditedAt` DESC and groups via local `YYYY-MM-DD` arithmetic into `Today`, `Yesterday`, `Earlier this week`, `Previous weeks`, and `MMMM yyyy`, paginated in increments of 20 (`Show more entries`).
+- **Calendar (T36)**: `lib/journal/calendar-service.ts` parses `YYYY-MM-DD` at local midday to eliminate UTC midnight shifts, accurately handles 28/29/30/31-day months, leap years (`2024`/`2028` = 29, `2026` = 28), and Dec <-> Jan transitions, and indexes entries by `entry_date`.
+- **MiniSearch (T37)**: `JournalSearchIndex` indexes `title` (3.0x), `tagsText` (2.2x), `locationName` (1.8x), and `bodyText` (1.0x from Tiptap JSON + Markdown) excluding private IDs/tokens. Memoized on `rawEntries` (never rebuilt on keystrokes), debounced 160ms, and rendered with XSS-safe highlight segments.
+- **Tags & Filters (T38)**: Dexie v5 `tags` (`&name_lower`) enforces case-insensitive uniqueness without duplicating PostgreSQL tables. `renameLocalTag` and `deleteLocalTag` update `db.tags`, all affected `db.entries`, and `db.sync_mutations` in one atomic Dexie transaction so PostgreSQL `tags` + `entry_tags` stay consistent through Phase 6 sync. `JournalFilters` combines multi-tag, date range, month, with-photos, visibility, and sync-state filters across `/journal` and `/search`.
+- **ZIP Export (T39)**: `buildZipArchiveFromData` builds `memora-export/{manifest.json, entries/YYYY-MM-DD-slug.md, attachments/{entryId}/{attachmentId}.{ext}}` directly in the browser using local Dexie Blobs (binary, no Base64), chunked main-thread yields, duplicate filename disambiguation, safe online fallback for remote-only photos, and explicit `manifest.attachmentFailures` reporting (zero secrets/tokens).
+
+## 6. Schema & Synchronization Compatibility
+- **Dexie**: Upgraded `v4 -> v5` (IDB `40 -> 50`) adding `tags: "id, &name_lower, name, updated_at, deleted_at"` and backfilling existing entry tags without data loss. Per-account IndexedDB scoping (`memora_local_db__u_<fingerprint>`) preserved across all hooks and repositories.
+- **PostgreSQL**: No schema changes needed; reuses existing Phase 5 `tags` and `entry_tags` tables via Phase 6 `push-service.ts` / `pull-service.ts` with zero sync loops.
+
+## 7. Verification & Actual Results
+- **Static & Build**: `bunx next typegen`, `bunx tsc --noEmit`, `bun run lint`, and `bun run build` — **PASS** (0 errors/warnings; 20/20 routes built).
+- **Automated Unit & Service Tests**:
+  - `bun run test:org` (`tests/phase8-organization.test.ts`): **4/4 PASS** (chronological sort/grouping, leap-year/timezone calendar math, MiniSearch ranking/prefix/location/incremental edit+delete/filters/highlights, JSZip archive build & parse + binary byte equality + missing remote attachment reporting).
+  - `bun run test:unit` (`tests/validation.test.ts`): **7/7 PASS** (Phase 5 regression).
+- **Offline Playwright E2E (`verify_phase8_e2e.mjs`, `next start` + Chromium with `setOffline(true)`)**: **PASS** (12s, 0 page errors, 0 API requests during offline search):
+  - Created 2 offline entries with locations, tags, and compressed photo -> verified `Today` / `Yesterday` grouping on `/journal`.
+  - Managed tags offline (`create` `#winter`, case-insensitive duplicate `#TRAVEL` rejected, `rename` `#reflection -> #mindfulness` across entry, `delete` `#winter`) + combined filters (`#travel` + `With photos`) + `Clear filters`.
+  - Verified `/calendar` month nav, `Today` jump, and entry display offline.
+  - Verified `/search` offline via MiniSearch (location `Zermatt` with `<mark>`, partial body `match`, renamed tag `mindful`, 0 server calls).
+  - Downloaded `memora-export-2026-12-07.zip` offline and verified archive contents via `JSZip.loadAsync` (valid `manifest.json`, 2 Markdown entries with frontmatter/location/renamed tag, 1 binary photo attachment).
+
+## 8. Remaining Issues / Manual Steps
+- None for Phase 8; all five tasks (T35–T39) work offline and integrate cleanly with Phases 2–7. (Note: live external Cloudinary uploads from Phase 7 still require correcting `CLOUDINARY_CLOUD_NAME` in `.env.local`.)

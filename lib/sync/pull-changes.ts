@@ -11,6 +11,7 @@ import type {
   LocalJournalEntry,
 } from "@/lib/types/journal";
 import { markdownToTiptapJson } from "@/lib/utils/markdown";
+import { ensureTagsExistInTx } from "@/lib/tags/tag-repository";
 
 export const SYNC_CURSOR_KEY = "sync_cursor";
 export const PERSONAL_TIMELINE_ID_KEY = "personal_timeline_id";
@@ -244,6 +245,7 @@ export async function pullCloudChanges(options?: {
         db.sync_mutations,
         db.sync_conflicts,
         db.sync_state,
+        db.tags,
       ],
       async () => {
         for (const cloudEntry of page.entries ?? []) {
@@ -294,6 +296,9 @@ export async function pullCloudChanges(options?: {
             cloudEntry,
             existingLocal
           );
+          if (mergedEntry.deleted_at === null && mergedEntry.tags?.length) {
+            await ensureTagsExistInTx(db.tags, mergedEntry.tags);
+          }
           await db.entries.put(mergedEntry);
 
           if (cloudEntry.deletedAt !== null) {

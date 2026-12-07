@@ -9,12 +9,15 @@ import type {
   SyncMutationRecord,
   SyncStateRecord,
 } from "@/lib/sync/sync-types";
+import type { LocalTagRecord } from "@/lib/tags/tag-types";
+import { normalizeTagName } from "@/lib/validation/tags";
 import {
   MEMORA_DB_NAME,
   MEMORA_DB_SCHEMA_V1,
   MEMORA_DB_SCHEMA_V2,
   MEMORA_DB_SCHEMA_V3,
   MEMORA_DB_SCHEMA_V4,
+  MEMORA_DB_SCHEMA_V5,
 } from "./schema";
 
 export const DEFAULT_LOCAL_STORAGE_SCOPE = "local";
@@ -51,6 +54,7 @@ export class MemoraDatabase extends Dexie {
   sync_mutations!: EntityTable<SyncMutationRecord, "id">;
   sync_conflicts!: EntityTable<SyncConflictRecord, "id">;
   sync_state!: EntityTable<SyncStateRecord, "key">;
+  tags!: EntityTable<LocalTagRecord, "id">;
 
   constructor(databaseName: string = MEMORA_DB_NAME) {
     super(databaseName);
@@ -181,6 +185,42 @@ export class MemoraDatabase extends Dexie {
               att.upload_error = null;
             }
           });
+      });
+
+    this.version(5)
+      .stores({
+        entries: MEMORA_DB_SCHEMA_V5.entries,
+        attachments: MEMORA_DB_SCHEMA_V5.attachments,
+        security: MEMORA_DB_SCHEMA_V5.security,
+        meta: MEMORA_DB_SCHEMA_V5.meta,
+        sync_mutations: MEMORA_DB_SCHEMA_V5.sync_mutations,
+        sync_conflicts: MEMORA_DB_SCHEMA_V5.sync_conflicts,
+        sync_state: MEMORA_DB_SCHEMA_V5.sync_state,
+        tags: MEMORA_DB_SCHEMA_V5.tags,
+      })
+      .upgrade(async (tx) => {
+        const entriesTable = tx.table<LocalJournalEntry, string>("entries");
+        const tagsTable = tx.table<LocalTagRecord, string>("tags");
+        const existingEntries = await entriesTable.toArray();
+        const seen = new Set<string>();
+        const now = new Date().toISOString();
+
+        for (const entry of existingEntries) {
+          if (entry.deleted_at !== null || !Array.isArray(entry.tags)) continue;
+          for (const raw of entry.tags) {
+            const normalized = normalizeTagName(raw);
+            if (!normalized || seen.has(normalized)) continue;
+            seen.add(normalized);
+            await tagsTable.put({
+              id: uuidv4(),
+              name: normalized,
+              name_lower: normalized,
+              created_at: entry.created_at || now,
+              updated_at: now,
+              deleted_at: null,
+            });
+          }
+        }
       });
   }
 }

@@ -58,12 +58,15 @@ Phase 7: Image & Media Management - done
 #phase seven completed
 
 
-Phase 8: Organization & Search
+Phase 8: Organization & Search - done
 - T35. Build chronological journal feed.
 - T36. Add monthly calendar view.
 - T37. Implement offline full-text search using MiniSearch.
 - T38. Add tags and filters.
 - T39. Implement ZIP export using JSZip.
+#phase eight completed 
+
+
 Phase 9: Collaboration
 - T40. Build shared timelines and invitation system.
 - T41. Implement Contributor and Viewer permissions.

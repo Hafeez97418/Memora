@@ -17,6 +17,8 @@ import {
   notifyLocalMutation,
 } from "@/lib/sync/mutation-queue";
 import { buildCloudinaryDeliveryUrl } from "@/lib/cloudinary/delivery";
+import { ensureTagsExistInTx } from "@/lib/tags/tag-repository";
+import { normalizeTagName } from "@/lib/validation/tags";
 import { ensureDatabaseOpen, type MemoraDatabase } from "./database";
 
 export interface CreateEntryInput {
@@ -111,6 +113,7 @@ export function toJournalEntryPreview(
     entryDate: entry.entry_date,
     lastEditedAt: entry.updated_at,
     tags: entry.tags && entry.tags.length > 0 ? entry.tags : undefined,
+    locationName: entry.location_name?.trim() || undefined,
     thumbnailUrl:
       primaryAttachment?.local_thumb_data_url ||
       (primaryAttachment?.cloudinary_url
@@ -140,6 +143,10 @@ export async function createEntry(
       ? input.body_markdown
       : tiptapJsonToMarkdown(bodyJson);
 
+  const normalizedTags = Array.from(
+    new Set((input.tags ?? []).map(normalizeTagName).filter(Boolean))
+  );
+
   const record: LocalJournalEntry = normalizeLocalEntry({
     id: input.id ?? generateClientUuid(),
     title: input.title ?? "",
@@ -155,21 +162,26 @@ export async function createEntry(
     server_version: null,
     deleted_at: null,
     sync_state: "saved_locally",
-    tags: input.tags ?? [],
+    tags: normalizedTags,
     // Always default new entries to private with no shared timeline assignment
     visibility: "private",
     timeline_id: null,
     timeline_name: null,
   });
 
-  await db.transaction("rw", [db.entries, db.sync_mutations], async () => {
-    await db.entries.put(record);
-    await enqueueEntryMutationInTx(db.sync_mutations, {
-      entry: record,
-      operation: "create",
-      baseVersion: null,
-    });
-  });
+  await db.transaction(
+    "rw",
+    [db.entries, db.sync_mutations, db.tags],
+    async () => {
+      await ensureTagsExistInTx(db.tags, normalizedTags);
+      await db.entries.put(record);
+      await enqueueEntryMutationInTx(db.sync_mutations, {
+        entry: record,
+        operation: "create",
+        baseVersion: null,
+      });
+    }
+  );
 
   notifyLocalMutation();
   return record;
@@ -210,7 +222,7 @@ export async function updateEntry(
 
   const updated = await db.transaction(
     "rw",
-    [db.entries, db.sync_mutations],
+    [db.entries, db.sync_mutations, db.tags],
     async () => {
       const existing = await db.entries.get(id);
       if (!existing || existing.deleted_at !== null) {
@@ -239,6 +251,10 @@ export async function updateEntry(
           : patch.timeline_name !== undefined
             ? patch.timeline_name
             : (normalizedExisting.timeline_name ?? null);
+      const nextTags =
+        patch.tags !== undefined
+          ? Array.from(new Set(patch.tags.map(normalizeTagName).filter(Boolean)))
+          : existing.tags;
 
       const nextRecord: LocalJournalEntry = normalizeLocalEntry({
         ...normalizedExisting,
@@ -246,7 +262,7 @@ export async function updateEntry(
         body_json: nextBodyJson,
         body_markdown: nextBodyMarkdown,
         entry_date: patch.entry_date ?? existing.entry_date,
-        tags: patch.tags !== undefined ? patch.tags : existing.tags,
+        tags: nextTags,
         visibility: nextVisibility,
         timeline_id: nextTimelineId,
         timeline_name: nextTimelineName,
@@ -268,6 +284,7 @@ export async function updateEntry(
             : "saved_locally",
       });
 
+      await ensureTagsExistInTx(db.tags, nextTags);
       await db.entries.put(nextRecord);
       await enqueueEntryMutationInTx(db.sync_mutations, {
         entry: nextRecord,

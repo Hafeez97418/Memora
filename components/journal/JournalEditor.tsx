@@ -7,7 +7,14 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
-import { AlertTriangle, ArrowLeft, Calendar, Plus, X } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  Calendar,
+  MapPin,
+  Plus,
+  X,
+} from "lucide-react";
 import type {
   EntryVisibility,
   LocalEntryAttachment,
@@ -39,6 +46,8 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Separator } from "@/components/ui/separator";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { useTags } from "@/lib/hooks/use-tags";
+import { normalizeTagName } from "@/lib/validation/tags";
 import { EditorToolbar } from "./EditorToolbar";
 import { EntryAttachments } from "./EntryAttachments";
 import { EntryTitleInput } from "./EntryTitleInput";
@@ -55,6 +64,7 @@ const AUTOSAVE_DEBOUNCE_MS = 450;
 interface DraftSnapshot {
   title: string;
   entryDate: string;
+  locationName: string;
   bodyJson: JSONContent;
   bodyMarkdown: string;
   tags: string[];
@@ -84,6 +94,7 @@ export function JournalEditor({
   const userSession = useOptionalUserSession();
   const storageScope = userSession?.storageScope ?? "local";
   const isStorageReady = userSession?.isStorageReady ?? true;
+  const { tags: catalogTags } = useTags();
   const todayIso = hydrated ? getTodayIsoDate() : "";
 
   // Stable client-side UUID generated lazily on first client write (avoids SSR crypto prerender errors)
@@ -108,6 +119,9 @@ export function JournalEditor({
     initialEntry?.entry_date ?? null
   );
   const entryDate = customEntryDate ?? todayIso;
+  const [locationName, setLocationName] = React.useState<string>(
+    initialEntry?.location_name ?? ""
+  );
   const [tags, setTags] = React.useState<string[]>(initialEntry?.tags ?? []);
   const [tagInput, setTagInput] = React.useState<string>("");
   const [visibility, setVisibility] = React.useState<EntryVisibility>(
@@ -171,6 +185,7 @@ export function JournalEditor({
   const latestDraftRef = React.useRef<DraftSnapshot>({
     title: initialEntry?.title ?? "",
     entryDate: initialEntry?.entry_date ?? "",
+    locationName: initialEntry?.location_name ?? "",
     bodyJson: initialEntry?.body_json ?? EMPTY_TIPTAP_DOC,
     bodyMarkdown: initialEntry?.body_markdown ?? "",
     tags: initialEntry?.tags ?? [],
@@ -226,6 +241,7 @@ export function JournalEditor({
               id,
               title: snapshot.title,
               entry_date: effectiveEntryDate,
+              location_name: snapshot.locationName.trim() || null,
               body_json: snapshot.bodyJson,
               body_markdown: snapshot.bodyMarkdown,
               tags: snapshot.tags,
@@ -248,6 +264,7 @@ export function JournalEditor({
             await updateEntry(id, {
               title: snapshot.title,
               entry_date: effectiveEntryDate,
+              location_name: snapshot.locationName.trim() || null,
               body_json: snapshot.bodyJson,
               body_markdown: snapshot.bodyMarkdown,
               tags: snapshot.tags,
@@ -393,15 +410,20 @@ export function JournalEditor({
     scheduleAutosave();
   };
 
-  const handleAddTag = (rawValue: string) => {
-    const cleaned = rawValue
-      .trim()
-      .toLowerCase()
-      .replace(/^#+/, "")
-      .replace(/\s+/g, "-");
+  const handleLocationChange = (nextLocation: string) => {
+    setLocationName(nextLocation);
+    latestDraftRef.current = {
+      ...latestDraftRef.current,
+      locationName: nextLocation,
+    };
+    scheduleAutosave();
+  };
 
-    if (!cleaned) return;
-    if (tags.includes(cleaned) || tags.length >= 10) {
+  const handleAddTag = (rawValue: string) => {
+    const cleaned = normalizeTagName(rawValue);
+
+    if (!cleaned || cleaned.length > 60) return;
+    if (tags.includes(cleaned) || tags.length >= 20) {
       setTagInput("");
       return;
     }
@@ -415,6 +437,15 @@ export function JournalEditor({
     };
     scheduleAutosave();
   };
+
+  const tagSuggestions = React.useMemo(() => {
+    const existingSet = new Set(tags.map(normalizeTagName));
+    const q = normalizeTagName(tagInput);
+    return catalogTags
+      .filter((t) => !existingSet.has(t.name_lower))
+      .filter((t) => !q || t.name_lower.includes(q))
+      .slice(0, 6);
+  }, [catalogTags, tags, tagInput]);
 
   const handleRemoveTag = (tagToRemove: string) => {
     const nextTags = tags.filter((tag) => tag !== tagToRemove);
@@ -714,26 +745,49 @@ export function JournalEditor({
 
       {/* Main editorial paper surface */}
       <div className="flex flex-col gap-5 rounded-[10px] border border-border bg-surface p-5 sm:p-8 lg:p-10">
-        {/* Date selector & word count row */}
+        {/* Date, optional location & word count row */}
         <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-text-secondary">
-          <label
-            htmlFor="journal-entry-date"
-            className="inline-flex items-center gap-2 font-medium text-text-secondary"
-          >
-            <Calendar
-              className="size-3.5 shrink-0 text-text-muted"
-              aria-hidden="true"
-            />
-            <span className="sr-only">Entry date</span>
-            <input
-              id="journal-entry-date"
-              type="date"
-              value={entryDate}
-              onChange={(event) => handleDateChange(event.target.value)}
-              onBlur={flushIfDirty}
-              className="min-h-9 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium text-text-secondary transition-colors hover:border-border hover:bg-secondary/50 focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-ring/35"
-            />
-          </label>
+          <div className="flex flex-wrap items-center gap-3">
+            <label
+              htmlFor="journal-entry-date"
+              className="inline-flex items-center gap-2 font-medium text-text-secondary"
+            >
+              <Calendar
+                className="size-3.5 shrink-0 text-text-muted"
+                aria-hidden="true"
+              />
+              <span className="sr-only">Entry date</span>
+              <input
+                id="journal-entry-date"
+                type="date"
+                value={entryDate}
+                onChange={(event) => handleDateChange(event.target.value)}
+                onBlur={flushIfDirty}
+                className="min-h-9 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] font-medium text-text-secondary transition-colors hover:border-border hover:bg-secondary/50 focus:border-primary focus:bg-surface focus:outline-none focus:ring-2 focus:ring-ring/35"
+              />
+            </label>
+
+            <label
+              htmlFor="journal-entry-location"
+              className="inline-flex items-center gap-1.5 text-text-secondary"
+            >
+              <MapPin
+                className="size-3.5 shrink-0 text-text-muted"
+                aria-hidden="true"
+              />
+              <span className="sr-only">Location</span>
+              <input
+                id="journal-entry-location"
+                type="text"
+                value={locationName}
+                onChange={(event) => handleLocationChange(event.target.value)}
+                onBlur={flushIfDirty}
+                placeholder="Add location…"
+                maxLength={200}
+                className="min-h-9 w-36 rounded-md border border-transparent bg-transparent px-1.5 py-1 text-[13px] text-text-secondary placeholder:text-text-muted transition-colors hover:border-border hover:bg-secondary/50 focus:w-48 focus:border-primary focus:bg-surface focus:text-foreground focus:outline-none focus:ring-2 focus:ring-ring/35 sm:w-44"
+              />
+            </label>
+          </div>
 
           <span className="text-xs text-text-muted">
             {wordCount} {wordCount === 1 ? "word" : "words"}
@@ -807,7 +861,7 @@ export function JournalEditor({
             </Badge>
           ))}
 
-          {tags.length < 10 && (
+          {tags.length < 20 && (
             <form
               onSubmit={(event) => {
                 event.preventDefault();
@@ -830,7 +884,7 @@ export function JournalEditor({
                   }
                 }}
                 placeholder="Add tag…"
-                maxLength={28}
+                maxLength={60}
                 className="h-8 w-28 rounded-md border border-transparent bg-transparent px-2 text-xs text-foreground placeholder:text-text-muted focus:border-border focus:bg-secondary/40 focus:outline-none"
               />
               {tagInput.trim().length > 0 && (
@@ -845,6 +899,22 @@ export function JournalEditor({
             </form>
           )}
         </div>
+
+        {tagSuggestions.length > 0 && tags.length < 20 && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[11px] text-text-muted">Existing tags:</span>
+            {tagSuggestions.map((suggested) => (
+              <button
+                key={suggested.id}
+                type="button"
+                onClick={() => handleAddTag(suggested.name)}
+                className="inline-flex items-center rounded-md border border-border bg-secondary/50 px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-accent hover:text-accent-foreground"
+              >
+                +#{suggested.name}
+              </button>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

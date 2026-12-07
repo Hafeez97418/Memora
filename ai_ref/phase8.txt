@@ -1,0 +1,650 @@
+# Memora — Phase 8: Organization & Search (T35–T39)
+
+Act as a senior full-stack engineer specializing in Next.js App Router, TypeScript, Dexie.js, MiniSearch, JSZip, date handling, and offline-first application architecture.
+
+Your task is to **implement Phase 8 (T35–T39) directly in the existing Memora repository**.
+
+Do not merely provide instructions or sample code. Inspect the existing application, implement the features, run the project, and verify their behavior.
+
+## 1. Phase objectives
+
+- T35 — Build chronological journal feed.
+- T36 — Add monthly calendar view.
+- T37 — Implement offline full-text search using MiniSearch.
+- T38 — Add tags and filters.
+- T39 — Implement ZIP export using JSZip.
+
+## 2. Inspect the existing project first
+
+Before making changes, inspect:
+
+1. Existing Next.js routes and layouts.
+2. Existing journal feed and entry preview components.
+3. Existing Dexie database and schema versions.
+4. Existing journal entry and attachment repositories.
+5. Existing Tiptap JSON and Markdown content storage.
+6. Existing attachment Blob and thumbnail storage.
+7. Existing PostgreSQL and Drizzle schemas.
+8. Existing Phase 6 synchronization and mutation queue.
+9. Existing Phase 7 Cloudinary metadata implementation.
+10. Existing tag and entry-tag database tables, if implemented.
+11. Existing calendar and search components.
+12. Existing design tokens and `ui_ref.txt`.
+13. Existing date/time utilities and testing infrastructure.
+
+### Important constraints
+
+- Preserve all completed Phase 2–7 functionality.
+- Dexie remains the primary read source for journal browsing and search.
+- All core organization features must work offline.
+- Do not replace existing UI components unnecessarily.
+- Do not duplicate database tables or create competing tag systems.
+- Preserve stable UUIDs and synchronization metadata.
+- Do not break existing entry IDs or attachment relationships.
+- Use existing repositories and hooks where possible.
+
+Before implementation, briefly report the existing architecture and planned changes.
+
+---
+
+# 3. T35 — Build the chronological journal feed
+
+Create a complete journal browsing experience.
+
+The feed must display entries in chronological order, with the newest entries first by default.
+
+### Requirements
+
+1. Load entries from Dexie.
+2. Sort by `entry_date` descending.
+3. Use `updated_at` only as a sensible secondary sorting key where necessary.
+4. Display title, content excerpt, date, tags, privacy state, and attachment thumbnails where available.
+5. Reuse the existing `EntryPreviewCard`.
+6. Display attachment thumbnails from local Dexie data when available.
+7. Display Cloudinary URLs when local media is unavailable and the device is online.
+8. Preserve the ability to open an individual journal entry.
+9. Update the feed reactively when entries are created, edited, deleted, or tagged.
+10. Provide a useful empty state.
+11. Handle entries without titles or content gracefully.
+
+### Grouping
+
+Add date-based grouping to improve browsing.
+
+Use sensible sections such as:
+
+- Today
+- Yesterday
+- Earlier this week
+- Previous weeks
+- Month and year headings for older entries
+
+Avoid excessive visual separators.
+
+### Performance
+
+- Use Dexie indexes for frequently queried fields.
+- Avoid loading every image Blob into memory simultaneously.
+- Use pagination or incremental loading for large journals.
+- Avoid unnecessary rerenders.
+- Ensure scrolling remains smooth.
+
+### Responsive behavior
+
+Maintain the existing responsive layout.
+
+The feed must work on mobile, tablet, and desktop.
+
+---
+
+# 4. T36 — Add monthly calendar view
+
+Implement a functional monthly journal calendar.
+
+Reuse the existing calendar route and component if available.
+
+### Calendar requirements
+
+1. Display a complete monthly calendar.
+2. Support previous-month navigation.
+3. Support next-month navigation.
+4. Include a Today action.
+5. Display the current month and year.
+6. Highlight the current date.
+7. Visually indicate dates containing journal entries.
+8. Display the number of entries per date where appropriate.
+9. Allow users to select a date.
+10. Show entries associated with the selected date.
+11. Allow users to open an entry directly from the selected date.
+12. Display an appropriate empty state when no entries exist.
+
+### Date correctness
+
+Use local calendar dates consistently.
+
+Avoid timezone bugs where an entry created near midnight appears on the wrong calendar day.
+
+Be explicit about the difference between:
+
+- `entry_date`
+- `created_at`
+- `updated_at`
+
+Use `entry_date` for calendar placement.
+
+Ensure the date calculations handle:
+
+- Months with 28, 29, 30, and 31 days.
+- Leap years.
+- Different weekday starting positions.
+- Year transitions.
+- Local timezone differences.
+
+### Calendar interaction
+
+When a user selects a date:
+
+- Highlight the selected date.
+- Show that date's entries.
+- Keep the selected date when navigating the entry list.
+- Allow navigation to the selected entry.
+
+### Design
+
+Follow Memora's existing editorial design.
+
+Keep the calendar minimal and readable.
+
+Do not turn it into a complex productivity calendar.
+
+---
+
+# 5. T37 — Implement offline full-text search using MiniSearch
+
+Implement local full-text search using MiniSearch.
+
+Search must work without an internet connection.
+
+### Installation
+
+Install `minisearch` only if it is not already installed.
+
+### Searchable fields
+
+Index the following fields where available:
+
+- Entry title.
+- Markdown content.
+- Extracted plain text from Tiptap JSON.
+- Tag names.
+- Location name.
+
+Avoid indexing internal identifiers, authentication information, or private metadata that should not appear in search results.
+
+### Search behavior
+
+Support:
+
+1. Keyword search.
+2. Partial-word search.
+3. Multi-word queries.
+4. Case-insensitive search.
+5. Ranking by relevance.
+6. Search result excerpts.
+7. Highlighting matching terms where practical.
+8. Empty search state.
+9. No-results state.
+10. Search loading state where necessary.
+
+### Search architecture
+
+Create a reusable search service.
+
+Suggested structure:
+
+```text
+lib/
+  search/
+    search-index.ts
+    search-service.ts
+    search-types.ts
+    text-extractor.ts
+```
+
+Adapt this to the existing architecture.
+
+### Index synchronization
+
+The search index must reflect local Dexie data.
+
+Requirements:
+
+- Build or hydrate the index from local entries.
+- Update the index when an entry is created.
+- Update the index when an entry is edited.
+- Remove or exclude deleted entries.
+- Update indexed tag information when tags change.
+- Rebuild the index safely after browser refresh.
+- Avoid stale results.
+- Do not rebuild the entire index on every keystroke.
+- Debounce user search input.
+- Avoid storing a separate authoritative copy of journal content.
+
+You may persist an index cache if justified, but Dexie remains the source of truth.
+
+### Offline behavior
+
+- Search must work with Wi-Fi disabled.
+- Search must not require a server request.
+- Search results must remain available after refresh.
+- Search must respect the currently selected filters.
+
+### Search UI
+
+Reuse the existing search route and components.
+
+Provide:
+
+- Search input.
+- Clear search action.
+- Result count.
+- Relevant entry previews.
+- Matching excerpts.
+- Highlighted terms.
+- Empty and no-results states.
+
+Keep the interface consistent with Memora's existing design.
+
+---
+
+# 6. T38 — Add tags and filters
+
+Implement a complete local-first tagging system.
+
+Inspect existing PostgreSQL tables and Dexie schema before making changes.
+
+Reuse existing `TAGS` and `ENTRY_TAGS` models if already implemented.
+
+Do not create duplicate tag tables.
+
+## Tag functionality
+
+Users must be able to:
+
+1. Create a tag.
+2. Rename a tag.
+3. Delete a tag.
+4. Assign multiple tags to an entry.
+5. Remove tags from an entry.
+6. View all tags.
+7. Filter entries by tag.
+8. Search tags.
+
+### Tag model
+
+Follow the existing data model.
+
+A tag should have:
+
+- Stable UUID.
+- Name.
+- User ownership.
+- Creation timestamp.
+- Updated timestamp if supported.
+- Synchronization metadata where required.
+
+### Validation
+
+- Trim whitespace.
+- Reject empty names.
+- Set a sensible maximum length.
+- Prevent duplicate names for the same user using case-insensitive comparison.
+- Prevent duplicate entry-tag associations.
+- Ensure tag ownership is checked before assigning a tag to an entry.
+
+### Local-first behavior
+
+- Tag creation and assignment must work offline.
+- Write tag changes to Dexie first.
+- Queue the corresponding mutations for Phase 6 synchronization.
+- Do not wait for PostgreSQL.
+- Incoming cloud changes must not create synchronization loops.
+- Preserve existing conflict and authorization behavior.
+
+### Filters
+
+Add useful filters to the journal feed and search results.
+
+Support:
+
+- Tag.
+- Date range.
+- Month/year.
+- Entries with attachments.
+- Private/shared visibility, where applicable.
+- Sync state, if useful.
+
+Allow users to combine multiple filters.
+
+Provide:
+
+- Clear filters action.
+- Active filter indicators.
+- Correct result counts.
+- Empty state when no entries match.
+
+Use a simple and usable interface rather than a large filter dashboard.
+
+---
+
+# 7. T39 — Implement ZIP export using JSZip
+
+Implement journal export using JSZip.
+
+The export must work locally in the browser and must not require a server upload.
+
+### Export options
+
+Provide a practical export experience.
+
+At minimum, support:
+
+1. Export all accessible journal entries.
+2. Export entries within a selected date range.
+3. Export entries matching selected tags.
+4. Export individual attachments.
+5. Export all attachments belonging to the selected entries.
+
+Avoid making the export process dependent on Cloudinary availability when local Blobs are already stored.
+
+### ZIP structure
+
+Use a clear folder organization.
+
+Example:
+
+```text
+memora-export/
+  manifest.json
+  entries/
+    2026-12-07-my-entry.md
+    2026-12-06-another-entry.md
+  attachments/
+    {entryId}/
+      {attachmentId}.jpg
+      {attachmentId}.webp
+```
+
+The exact structure can be improved, but it must be predictable.
+
+### Journal entry export
+
+Export each entry as Markdown.
+
+Include:
+
+- Entry title.
+- Entry date.
+- Creation timestamp.
+- Last updated timestamp.
+- Tags.
+- Location, if available.
+- Entry content.
+- Attachment references.
+
+Preserve formatting as far as practical.
+
+Use the existing Markdown representation when available. If content must be extracted from Tiptap JSON, implement a reliable converter.
+
+### Attachment export
+
+- Prefer local Dexie Blob data.
+- Include attachment filenames and useful metadata.
+- Preserve MIME type and extension.
+- Do not convert binary image data into large Base64 strings unnecessarily.
+- Avoid loading all large attachments into memory simultaneously.
+- If local data is unavailable but a Cloudinary asset is accessible, retrieve it only through an appropriate safe workflow.
+- Do not silently omit attachments.
+
+If an attachment cannot be retrieved, report it clearly in the export manifest.
+
+### Manifest
+
+Include a `manifest.json` file containing:
+
+- Export timestamp.
+- Application name and export version.
+- Number of entries.
+- Number of attachments.
+- Export filters.
+- Attachment export failures, if any.
+- Relevant metadata.
+
+Do not include secrets, session tokens, or unnecessary personal information.
+
+### User experience
+
+Provide:
+
+- Export button.
+- Export scope selection.
+- Optional date range.
+- Optional tag filters.
+- Export progress.
+- Success state.
+- Error handling.
+- Downloaded ZIP file with a meaningful filename.
+
+Prevent accidental duplicate export operations.
+
+For large exports, use chunked processing or another memory-conscious strategy.
+
+---
+
+# 8. Suggested project structure
+
+Adapt this to the existing codebase rather than blindly creating duplicate files.
+
+```text
+lib/
+  journal/
+    feed-service.ts
+    calendar-service.ts
+
+  search/
+    search-index.ts
+    search-service.ts
+    search-types.ts
+    text-extractor.ts
+
+  tags/
+    tag-repository.ts
+    tag-service.ts
+    tag-types.ts
+
+  export/
+    export-service.ts
+    markdown-export.ts
+    zip-export.ts
+    export-types.ts
+
+components/
+  journal/
+    JournalFeed.tsx
+    EntryPreviewCard.tsx
+    JournalCalendarView.tsx
+
+  search/
+    SearchInput.tsx
+    SearchResults.tsx
+    SearchFilters.tsx
+
+  tags/
+    TagManager.tsx
+    TagSelector.tsx
+    TagBadge.tsx
+    TagFilters.tsx
+
+  export/
+    ExportDialog.tsx
+    ExportProgress.tsx
+```
+
+Keep business logic separate from presentation components.
+
+Use existing repositories and hooks wherever possible.
+
+---
+
+# 9. Important architectural constraints
+
+These requirements are mandatory:
+
+- Dexie remains the primary read source for the journal UI.
+- Feed, calendar, search, and tags must work offline.
+- Search must use MiniSearch.
+- Export must use JSZip.
+- Keep stable UUIDs.
+- Preserve Phase 6 mutation queue behavior.
+- Preserve Phase 7 attachment metadata.
+- Never synchronize local image Blobs through PostgreSQL.
+- Do not expose private entries to unauthorized timeline members.
+- Respect personal timeline access control.
+- Do not bypass existing timeline authorization.
+- Avoid duplicate local or cloud tag systems.
+- Do not silently lose content or attachments.
+- Avoid unnecessary dependencies.
+- Do not use `any` to bypass TypeScript errors.
+- Preserve the existing design system.
+
+---
+
+# 10. Testing and acceptance criteria
+
+Do not mark Phase 8 complete until these scenarios have been tested.
+
+## T35 — Journal feed
+
+- [ ] Entries appear newest first.
+- [ ] Date grouping works.
+- [ ] Dashboard and journal feed show consistent data.
+- [ ] New entries appear automatically.
+- [ ] Edited entries update automatically.
+- [ ] Deleted entries disappear.
+- [ ] Attachment thumbnails load correctly.
+- [ ] Large journals remain responsive.
+
+## T36 — Calendar
+
+- [ ] Current month displays correctly.
+- [ ] Previous/next month navigation works.
+- [ ] Today action works.
+- [ ] Dates with entries are indicated.
+- [ ] Entry counts are correct.
+- [ ] Selecting a date displays its entries.
+- [ ] Leap-year February works.
+- [ ] Year transitions work.
+- [ ] Timezone edge cases do not shift entries to incorrect days.
+
+## T37 — Search
+
+- [ ] Search by title works.
+- [ ] Search by journal content works.
+- [ ] Search by tag works.
+- [ ] Search by location works.
+- [ ] Partial-word search works.
+- [ ] Results are ranked appropriately.
+- [ ] Search index updates after edits.
+- [ ] Deleted entries disappear from results.
+- [ ] Search works offline.
+- [ ] Search survives browser refresh.
+- [ ] Search results respect active filters.
+
+## T38 — Tags and filters
+
+- [ ] Tags can be created.
+- [ ] Tags can be renamed.
+- [ ] Tags can be deleted.
+- [ ] Multiple tags can be assigned.
+- [ ] Tags can be removed from entries.
+- [ ] Duplicate tags are prevented.
+- [ ] Tags synchronize through Phase 6.
+- [ ] Tag filtering works offline.
+- [ ] Combined filters work.
+- [ ] Clearing filters restores the complete feed.
+
+## T39 — ZIP export
+
+- [ ] Export all entries works.
+- [ ] Date-range export works.
+- [ ] Tag-filtered export works.
+- [ ] Markdown files contain the correct content.
+- [ ] Attachments are included.
+- [ ] Folder organization is correct.
+- [ ] Manifest is valid.
+- [ ] Export works offline for locally stored data.
+- [ ] Missing attachments are reported.
+- [ ] Large exports do not freeze the UI or crash the browser.
+- [ ] ZIP file downloads successfully.
+
+## Regression
+
+- [ ] Google OAuth still works.
+- [ ] Local PIN lock still works.
+- [ ] Private-by-default behavior remains intact.
+- [ ] Local journal creation/editing works.
+- [ ] Cloud synchronization still works.
+- [ ] Conflict resolution still works.
+- [ ] Cloudinary uploads still work.
+- [ ] Attachment deletion still works.
+- [ ] Existing responsive layouts remain intact.
+
+---
+
+# 11. Final verification
+
+Run:
+
+1. TypeScript checks.
+2. ESLint.
+3. Production build.
+4. Dexie migration tests.
+5. Feed and calendar tests.
+6. MiniSearch tests.
+7. Tag repository and synchronization tests.
+8. ZIP export tests.
+9. Offline browser tests.
+10. Regression browser tests.
+
+Fix errors introduced by your changes.
+
+Do not claim offline functionality works unless it has actually been tested with the network disabled.
+
+---
+
+# 12. Final completion report
+
+When finished, report:
+
+1. T35–T39 completion status.
+2. Dependencies installed.
+3. Files created.
+4. Files modified.
+5. Journal feed implementation.
+6. Calendar implementation.
+7. MiniSearch indexing and update strategy.
+8. Tag model and filtering behavior.
+9. ZIP export structure and attachment handling.
+10. Dexie and PostgreSQL schema changes, if any.
+11. Synchronization compatibility.
+12. Tests performed and actual results.
+13. TypeScript, lint, and production build results.
+14. Any remaining issues or manual steps.
+
+**Do not report a task as completed unless it has actually been implemented and verified.**
+
+## Definition of Done
+
+A user can browse their journal chronologically, navigate a monthly calendar, search all locally available journal content without internet access, organize entries using tags and combined filters, and export entries with their attachments into a structured ZIP archive.
+
+All five features must work without compromising Memora's offline-first architecture or existing synchronization and privacy guarantees.
