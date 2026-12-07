@@ -10,6 +10,7 @@ import {
 } from "@/lib/security/local-lock";
 import { startInactivityMonitor } from "@/lib/security/inactivity";
 import { useHydrated } from "@/lib/hooks/use-hydrated";
+import { useOptionalUserSession } from "@/components/auth/UserSessionProvider";
 import { LockScreen } from "./LockScreen";
 
 interface AppLockContextValue {
@@ -33,6 +34,9 @@ const AppLockContext = React.createContext<AppLockContextValue | null>(null);
 
 export function AppLockProvider({ children }: { children: React.ReactNode }) {
   const hydrated = useHydrated();
+  const userSession = useOptionalUserSession();
+  const storageScope = userSession?.storageScope ?? "local";
+  const isStorageReady = userSession?.isStorageReady ?? true;
   const [summary, setSummary] =
     React.useState<LocalLockSummary>(DEFAULT_SUMMARY);
   const [isLoading, setIsLoading] = React.useState(true);
@@ -71,6 +75,9 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     let active = true;
 
     const initialize = async () => {
+      if (!isStorageReady) {
+        return;
+      }
       if (!isIndexedDBAvailable()) {
         if (active) {
           setIsLoading(false);
@@ -98,7 +105,7 @@ export function AppLockProvider({ children }: { children: React.ReactNode }) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [storageScope, isStorageReady]);
 
   const lockNow = React.useCallback(() => {
     if (summary.enabled) {

@@ -68,7 +68,8 @@ const SyncContext = React.createContext<SyncContextValue | null>(null);
 export function SyncProvider({ children }: { children: React.ReactNode }) {
   const hydrated = useHydrated();
   const isOnline = useOnlineStatus();
-  const { isOnlineAuthenticated } = useUserSession();
+  const { isOnlineAuthenticated, storageScope, isStorageReady } =
+    useUserSession();
   const appLock = useOptionalAppLock();
   const isLocked = appLock?.isLocked ?? false;
   const isLockLoading = appLock?.isLoading ?? false;
@@ -90,11 +91,11 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   const coordinatorRef = React.useRef<SyncCoordinator | null>(null);
 
   const liveSnapshot = useLiveQuery(async (): Promise<SyncLiveSnapshot> => {
-    if (!hydrated || !isIndexedDBAvailable() || isLocked) {
+    if (!hydrated || !isStorageReady || !isIndexedDBAvailable() || isLocked) {
       return EMPTY_SNAPSHOT;
     }
 
-    const db = getMemoraDb();
+    const db = getMemoraDb(storageScope);
     const [mutations, attachments, allConflicts, lastSyncedRec, lastErrorRec] =
       await Promise.all([
         db.sync_mutations.toArray(),
@@ -142,13 +143,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       lastError:
         typeof lastErrorRec?.value === "string" ? lastErrorRec.value : null,
     };
-  }, [hydrated, isLocked]);
+  }, [hydrated, isLocked, storageScope, isStorageReady]);
 
   const snapshot = liveSnapshot ?? EMPTY_SNAPSHOT;
 
-  // Initialize and clean up SyncCoordinator on mount
+  // Initialize and clean up SyncCoordinator whenever active account storage scope changes
   React.useEffect(() => {
-    if (!hydrated || !isIndexedDBAvailable()) return;
+    if (!hydrated || !isStorageReady || !isIndexedDBAvailable()) return;
 
     const coordinator = new SyncCoordinator({
       isAuthenticated: () => isAuthRef.current && !isLockedRef.current,
@@ -163,12 +164,13 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       coordinator.stop();
       coordinatorRef.current = null;
     };
-  }, [hydrated]);
+  }, [hydrated, storageScope, isStorageReady]);
 
-  // Trigger an automatic sync cycle once authenticated, unlocked, and online
+  // Trigger an automatic sync cycle once authenticated, unlocked, scoped, and online
   React.useEffect(() => {
     if (
       !hydrated ||
+      !isStorageReady ||
       !isOnline ||
       !isOnlineAuthenticated ||
       isLocked ||
@@ -181,7 +183,15 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     if (!coordinator) return;
 
     void coordinator.triggerSync();
-  }, [hydrated, isOnline, isOnlineAuthenticated, isLocked, isLockLoading]);
+  }, [
+    hydrated,
+    isStorageReady,
+    storageScope,
+    isOnline,
+    isOnlineAuthenticated,
+    isLocked,
+    isLockLoading,
+  ]);
 
   const syncNow = React.useCallback(async () => {
     if (!coordinatorRef.current) return null;
@@ -189,8 +199,8 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const retryFailed = React.useCallback(async () => {
-    if (isIndexedDBAvailable()) {
-      const db = getMemoraDb();
+    if (isIndexedDBAvailable() && isStorageReady) {
+      const db = getMemoraDb(storageScope);
       await db.transaction("rw", db.attachments, async () => {
         const failedAtts = await db.attachments
           .where("upload_state")
@@ -209,7 +219,7 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
     if (!coordinatorRef.current) return null;
     return coordinatorRef.current.retryFailedAndSync();
-  }, []);
+  }, [isStorageReady, storageScope]);
 
   const openConflictDialog = React.useCallback(
     (entryId?: string) => {

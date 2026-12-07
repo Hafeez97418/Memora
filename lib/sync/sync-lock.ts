@@ -104,7 +104,8 @@ export async function withSyncLock<T>(
     leaseTtlMs?: number;
   }
 ): Promise<SyncLockResult<T>> {
-  const lockName = options?.lockName ?? SYNC_LOCK_NAME;
+  const db = options?.db ?? (await ensureDatabaseOpen());
+  const lockName = options?.lockName ?? `${SYNC_LOCK_NAME}:${db.name}`;
 
   if (isWebLocksSupported()) {
     return navigator.locks.request(
@@ -129,7 +130,6 @@ export async function withSyncLock<T>(
   }
 
   // Fallback for environments without Web Locks API: best-effort IndexedDB lease
-  const db = options?.db ?? (await ensureDatabaseOpen());
   const ownerId = uuidv4();
   const ttlMs = options?.leaseTtlMs ?? SYNC_LEASE_TTL_MS;
 

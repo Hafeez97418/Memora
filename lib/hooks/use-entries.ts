@@ -10,6 +10,7 @@ import type {
 import { ensureDatabaseOpen, isIndexedDBAvailable } from "@/lib/db/database";
 import { toJournalEntryPreview } from "@/lib/db/entry-repository";
 import { useOptionalAppLock } from "@/components/security/AppLockProvider";
+import { useOptionalUserSession } from "@/components/auth/UserSessionProvider";
 import { useHydrated } from "./use-hydrated";
 
 interface UseEntriesResult {
@@ -28,8 +29,14 @@ interface QueryPayload {
 export function useEntries(): UseEntriesResult {
   const hydrated = useHydrated();
   const appLock = useOptionalAppLock();
+  const userSession = useOptionalUserSession();
+  const storageScope = userSession?.storageScope ?? "local";
+  const isStorageReady = userSession?.isStorageReady ?? true;
   const canQueryLocalDb =
-    hydrated && !(appLock?.isLoading ?? false) && !(appLock?.isLocked ?? false);
+    hydrated &&
+    isStorageReady &&
+    !(appLock?.isLoading ?? false) &&
+    !(appLock?.isLocked ?? false);
 
   const data = useLiveQuery<QueryPayload | undefined>(
     async () => {
@@ -38,7 +45,7 @@ export function useEntries(): UseEntriesResult {
       }
 
       try {
-        const db = await ensureDatabaseOpen();
+        const db = await ensureDatabaseOpen(storageScope);
         const [allEntries, allAttachments] = await Promise.all([
           db.entries.toArray(),
           db.attachments.toArray(),
@@ -80,7 +87,7 @@ export function useEntries(): UseEntriesResult {
         };
       }
     },
-    [canQueryLocalDb]
+    [canQueryLocalDb, storageScope]
   );
 
   return React.useMemo(

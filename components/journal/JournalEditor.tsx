@@ -48,6 +48,7 @@ import { SyncStatus } from "./SyncStatus";
 import { DeleteEntryDialog } from "./DeleteEntryDialog";
 import { VisibilitySelector } from "@/components/security/VisibilitySelector";
 import { useOptionalSync } from "@/components/sync/SyncProvider";
+import { useOptionalUserSession } from "@/components/auth/UserSessionProvider";
 
 const AUTOSAVE_DEBOUNCE_MS = 450;
 
@@ -80,6 +81,9 @@ export function JournalEditor({
   const router = useRouter();
   const hydrated = useHydrated();
   const sync = useOptionalSync();
+  const userSession = useOptionalUserSession();
+  const storageScope = userSession?.storageScope ?? "local";
+  const isStorageReady = userSession?.isStorageReady ?? true;
   const todayIso = hydrated ? getTodayIsoDate() : "";
 
   // Stable client-side UUID generated lazily on first client write (avoids SSR crypto prerender errors)
@@ -122,12 +126,13 @@ export function JournalEditor({
     if (
       liveAttachments ||
       !hydrated ||
+      !isStorageReady ||
       !persistedEntryId ||
       !isIndexedDBAvailable()
     ) {
       return undefined;
     }
-    const db = getMemoraDb();
+    const db = getMemoraDb(storageScope);
     const rows = await db.attachments
       .where("entry_id")
       .equals(persistedEntryId)
@@ -135,7 +140,7 @@ export function JournalEditor({
     return rows
       .filter((item) => item.deleted_at === null)
       .sort((a, b) => a.sort_order - b.sort_order);
-  }, [liveAttachments, hydrated, persistedEntryId]);
+  }, [liveAttachments, hydrated, isStorageReady, storageScope, persistedEntryId]);
 
   const attachments = liveAttachments ?? queriedAttachments ?? localAttachments;
 

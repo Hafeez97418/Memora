@@ -325,11 +325,51 @@ export interface CachedDeviceProfile {
 }
 
 const CACHED_PROFILE_KEY = "cached_account_profile";
+const DEVICE_PROFILE_STORAGE_KEY = "memora_active_device_profile_v1";
 const LOCK_PROMPT_DISMISSED_KEY = "lock_setup_prompt_dismissed";
+
+/**
+ * Synchronously reads the non-secret active device profile pointer from localStorage
+ * so offline boots immediately resolve the right account-scoped IndexedDB database.
+ * Never stores journal content or auth secrets.
+ */
+export function readCachedDeviceProfileSync(): CachedDeviceProfile | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(DEVICE_PROFILE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedDeviceProfile>;
+    if (!parsed || typeof parsed !== "object" || (!parsed.email && !parsed.id)) {
+      return null;
+    }
+    return {
+      id: typeof parsed.id === "string" ? parsed.id : "",
+      name: typeof parsed.name === "string" ? parsed.name : null,
+      email: typeof parsed.email === "string" ? parsed.email : null,
+      image: typeof parsed.image === "string" ? parsed.image : null,
+      lastVerifiedAt:
+        typeof parsed.lastVerifiedAt === "string"
+          ? parsed.lastVerifiedAt
+          : new Date().toISOString(),
+    };
+  } catch {
+    return null;
+  }
+}
 
 export async function saveCachedDeviceProfile(
   profile: CachedDeviceProfile
 ): Promise<void> {
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        DEVICE_PROFILE_STORAGE_KEY,
+        JSON.stringify(profile)
+      );
+    } catch {
+      // Ignore storage quota / private-browsing localStorage restrictions
+    }
+  }
   const db = await ensureDatabaseOpen();
   await db.meta.put({
     key: CACHED_PROFILE_KEY,
@@ -339,7 +379,12 @@ export async function saveCachedDeviceProfile(
 }
 
 export async function getCachedDeviceProfile(): Promise<CachedDeviceProfile | null> {
-  const db = await ensureDatabaseOpen();
+  const fromLocalStorage = readCachedDeviceProfileSync();
+  if (fromLocalStorage) {
+    return fromLocalStorage;
+  }
+  // Fallback for existing profiles saved before per-account DB scoping
+  const db = await ensureDatabaseOpen("local");
   const record = await db.meta.get(CACHED_PROFILE_KEY);
   if (!record || typeof record.value !== "object" || record.value === null) {
     return null;
@@ -348,8 +393,25 @@ export async function getCachedDeviceProfile(): Promise<CachedDeviceProfile | nu
 }
 
 export async function clearCachedDeviceProfile(): Promise<void> {
-  const db = await ensureDatabaseOpen();
-  await db.meta.delete(CACHED_PROFILE_KEY);
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.removeItem(DEVICE_PROFILE_STORAGE_KEY);
+    } catch {
+      // Ignore localStorage restrictions
+    }
+  }
+  try {
+    const db = await ensureDatabaseOpen();
+    await db.meta.delete(CACHED_PROFILE_KEY);
+  } catch {
+    // Best-effort cleanup
+  }
+  try {
+    const legacyDb = await ensureDatabaseOpen("local");
+    await legacyDb.meta.delete(CACHED_PROFILE_KEY);
+  } catch {
+    // Best-effort cleanup
+  }
 }
 
 export async function isLockSetupPromptDismissed(): Promise<boolean> {

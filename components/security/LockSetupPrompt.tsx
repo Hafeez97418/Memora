@@ -17,13 +17,14 @@ import { useAppLock } from "./AppLockProvider";
  * the choice to set up or skip the local PIN/passphrase lock.
  */
 export function LockSetupPrompt() {
-  const { isOnlineAuthenticated } = useUserSession();
+  const { isOnlineAuthenticated, storageScope, isStorageReady } =
+    useUserSession();
   const { summary, isLoading } = useAppLock();
   const [dismissed, setDismissed] = React.useState(true);
 
   React.useEffect(() => {
     let active = true;
-    if (!isIndexedDBAvailable()) return;
+    if (!isStorageReady || !isIndexedDBAvailable()) return;
 
     isLockSetupPromptDismissed()
       .then((wasDismissed) => {
@@ -36,7 +37,7 @@ export function LockSetupPrompt() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [storageScope, isStorageReady]);
 
   if (isLoading || summary.enabled || !isOnlineAuthenticated || dismissed) {
     return null;

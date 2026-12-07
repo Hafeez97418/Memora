@@ -17,6 +17,8 @@ import {
   MEMORA_DB_SCHEMA_V4,
 } from "./schema";
 
+export const DEFAULT_LOCAL_STORAGE_SCOPE = "local";
+
 export type LockCredentialMode = "pin" | "passphrase";
 
 export interface LocalLockRecord {
@@ -50,8 +52,8 @@ export class MemoraDatabase extends Dexie {
   sync_conflicts!: EntityTable<SyncConflictRecord, "id">;
   sync_state!: EntityTable<SyncStateRecord, "key">;
 
-  constructor() {
-    super(MEMORA_DB_NAME);
+  constructor(databaseName: string = MEMORA_DB_NAME) {
+    super(databaseName);
 
     this.version(1).stores({
       entries: MEMORA_DB_SCHEMA_V1.entries,
@@ -183,7 +185,93 @@ export class MemoraDatabase extends Dexie {
   }
 }
 
-let dbInstance: MemoraDatabase | null = null;
+/**
+ * Deterministic 64-bit hex fingerprint (dual 32-bit FNV-1a passes) so each user
+ * gets a collision-resistant, opaque IndexedDB scope key synchronously without
+ * exposing raw email addresses in database names.
+ */
+function fingerprintIdentity(identity: string): string {
+  let h1 = 0x811c9dc5;
+  let h2 = 0x01000193;
+  for (let i = 0; i < identity.length; i += 1) {
+    const c = identity.charCodeAt(i);
+    h1 ^= c;
+    h1 = Math.imul(h1, 0x01000193);
+    h2 ^= c + ((i + 1) * 31);
+    h2 = Math.imul(h2, 0x85ebca6b);
+  }
+  const part1 = (h1 >>> 0).toString(16).padStart(8, "0");
+  const part2 = (h2 >>> 0).toString(16).padStart(8, "0");
+  return `u_${part1}${part2}`;
+}
+
+/**
+ * Derives an isolated local storage scope for an account.
+ * Unauthenticated local-only usage stays on `"local"` (`memora_local_db`),
+ * while each authenticated account gets its own dedicated IndexedDB database
+ * (`memora_local_db__u_<fingerprint>`).
+ */
+export function deriveAccountStorageScope(
+  user: { id?: string | null; email?: string | null } | null | undefined
+): string {
+  if (!user) return DEFAULT_LOCAL_STORAGE_SCOPE;
+  const normalizedEmail = user.email?.trim().toLowerCase();
+  const identity = normalizedEmail || user.id?.trim() || "";
+  if (!identity) return DEFAULT_LOCAL_STORAGE_SCOPE;
+  return fingerprintIdentity(identity);
+}
+
+export function getMemoraDbNameForScope(scope: string): string {
+  if (!scope || scope === DEFAULT_LOCAL_STORAGE_SCOPE) {
+    return MEMORA_DB_NAME;
+  }
+  const safe = scope.replace(/[^a-zA-Z0-9_-]/g, "_");
+  return `${MEMORA_DB_NAME}__${safe}`;
+}
+
+let activeStorageScope: string = DEFAULT_LOCAL_STORAGE_SCOPE;
+const dbInstancesByScope = new Map<string, MemoraDatabase>();
+const scopeListeners = new Set<() => void>();
+
+export function getActiveStorageScope(): string {
+  return activeStorageScope;
+}
+
+export function subscribeToStorageScope(listener: () => void): () => void {
+  scopeListeners.add(listener);
+  return () => {
+    scopeListeners.delete(listener);
+  };
+}
+
+/**
+ * Switches the active IndexedDB storage scope (e.g., on sign-in, account switch, or sign-out).
+ * Closes the previous account's Dexie handle without deleting its data so each account's
+ * local drafts remain isolated and intact if that user signs back in later.
+ */
+export function setActiveStorageScope(nextScope: string): boolean {
+  const normalized = nextScope || DEFAULT_LOCAL_STORAGE_SCOPE;
+  if (normalized === activeStorageScope) {
+    return false;
+  }
+
+  const previousInstance = dbInstancesByScope.get(activeStorageScope);
+  if (previousInstance && previousInstance.isOpen()) {
+    previousInstance.close();
+  }
+
+  activeStorageScope = normalized;
+
+  for (const listener of scopeListeners) {
+    try {
+      listener();
+    } catch {
+      // Never let a subscriber break scope transitions
+    }
+  }
+
+  return true;
+}
 
 export function isIndexedDBAvailable(): boolean {
   return (
@@ -192,29 +280,34 @@ export function isIndexedDBAvailable(): boolean {
 }
 
 /**
- * Returns the browser-scoped singleton Dexie instance.
- * Never touches IndexedDB during server-side rendering.
+ * Returns the browser-scoped Dexie instance for the active account storage scope
+ * (or an explicit `scope` override). Never touches IndexedDB during SSR.
  */
-export function getMemoraDb(): MemoraDatabase {
+export function getMemoraDb(scope?: string): MemoraDatabase {
   if (!isIndexedDBAvailable()) {
     throw new Error(
       "IndexedDB is only available in the browser environment."
     );
   }
 
-  if (!dbInstance) {
-    dbInstance = new MemoraDatabase();
+  const targetScope = scope ?? activeStorageScope;
+  let instance = dbInstancesByScope.get(targetScope);
+  if (!instance) {
+    instance = new MemoraDatabase(getMemoraDbNameForScope(targetScope));
+    dbInstancesByScope.set(targetScope, instance);
   }
 
-  return dbInstance;
+  return instance;
 }
 
 /**
- * Explicitly opens the local database and surfaces actionable errors
+ * Explicitly opens the active scoped local database and surfaces actionable errors
  * if browser storage is unavailable or blocked.
  */
-export async function ensureDatabaseOpen(): Promise<MemoraDatabase> {
-  const db = getMemoraDb();
+export async function ensureDatabaseOpen(
+  scope?: string
+): Promise<MemoraDatabase> {
+  const db = getMemoraDb(scope);
 
   if (!db.isOpen()) {
     try {
