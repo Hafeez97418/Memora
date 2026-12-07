@@ -77,7 +77,11 @@ export async function addAttachmentToEntry(
         deleted_at: null,
         cloudinary_public_id: null,
         cloudinary_url: null,
-        upload_state: "local_only",
+        upload_state: "pending_upload",
+        upload_attempts: 0,
+        upload_next_retry_at: null,
+        upload_error: null,
+        uploaded_at: null,
         server_synced: false,
         alt_text: input.alt_text ?? null,
       };
@@ -206,4 +210,38 @@ export async function reorderEntryAttachments(
   );
 
   notifyLocalMutation();
+}
+
+/**
+ * Resets a failed attachment upload back to `pending_upload` and triggers
+ * the background sync/upload coordinator for manual retry.
+ */
+export async function retryAttachmentUpload(
+  attachmentId: string,
+  database?: MemoraDatabase
+): Promise<boolean> {
+  const db = database ?? (await ensureDatabaseOpen());
+  let updated = false;
+
+  await db.transaction("rw", db.attachments, async () => {
+    const existing = await db.attachments.get(attachmentId);
+    if (!existing || existing.deleted_at !== null) return;
+    if (existing.cloudinary_url) return;
+    const hasBlob =
+      existing.local_blob instanceof Blob && existing.local_blob.size > 0;
+    if (!hasBlob) return;
+
+    await db.attachments.update(attachmentId, {
+      upload_state: "pending_upload",
+      upload_attempts: 0,
+      upload_next_retry_at: null,
+      upload_error: null,
+    });
+    updated = true;
+  });
+
+  if (updated) {
+    notifyLocalMutation();
+  }
+  return updated;
 }

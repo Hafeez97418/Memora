@@ -14,6 +14,7 @@ import {
   MEMORA_DB_SCHEMA_V1,
   MEMORA_DB_SCHEMA_V2,
   MEMORA_DB_SCHEMA_V3,
+  MEMORA_DB_SCHEMA_V4,
 } from "./schema";
 
 export type LockCredentialMode = "pin" | "passphrase";
@@ -140,6 +141,44 @@ export class MemoraDatabase extends Dexie {
             });
           }
         }
+      });
+
+    this.version(4)
+      .stores({
+        entries: MEMORA_DB_SCHEMA_V4.entries,
+        attachments: MEMORA_DB_SCHEMA_V4.attachments,
+        security: MEMORA_DB_SCHEMA_V4.security,
+        meta: MEMORA_DB_SCHEMA_V4.meta,
+        sync_mutations: MEMORA_DB_SCHEMA_V4.sync_mutations,
+        sync_conflicts: MEMORA_DB_SCHEMA_V4.sync_conflicts,
+        sync_state: MEMORA_DB_SCHEMA_V4.sync_state,
+      })
+      .upgrade(async (tx) => {
+        await tx
+          .table<LocalEntryAttachment, string>("attachments")
+          .toCollection()
+          .modify((att) => {
+            if (att.deleted_at !== null) return;
+            if (att.cloudinary_url) {
+              att.upload_state = "uploaded";
+              att.upload_error = null;
+              att.upload_next_retry_at = null;
+              return;
+            }
+            const hasLocalBlob =
+              att.local_blob instanceof Blob && att.local_blob.size > 0;
+            if (
+              hasLocalBlob &&
+              (!att.upload_state ||
+                att.upload_state === "local_only" ||
+                att.upload_state === "uploading")
+            ) {
+              att.upload_state = "pending_upload";
+              att.upload_attempts = att.upload_attempts ?? 0;
+              att.upload_next_retry_at = null;
+              att.upload_error = null;
+            }
+          });
       });
   }
 }

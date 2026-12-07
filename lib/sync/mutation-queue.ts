@@ -203,7 +203,12 @@ export async function enqueueAttachmentMutationInTx(
 
   if (operation === "delete") {
     const pendingCreate = pendingOrFailed.find((m) => m.operation === "create");
-    if (pendingCreate && !attachment.server_synced && !hasProcessing) {
+    if (
+      pendingCreate &&
+      !attachment.server_synced &&
+      !attachment.cloudinary_public_id &&
+      !hasProcessing
+    ) {
       await mutationsTable.bulkDelete(pendingOrFailed.map((m) => m.id));
       return null;
     }

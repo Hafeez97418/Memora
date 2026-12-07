@@ -15,6 +15,13 @@
       "when": 1796544274508,
       "tag": "0001_add_sync_infrastructure",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1796633343404,
+      "tag": "0002_add_attachment_cloudinary_cleanup",
+      "breakpoints": true
     }
   ]
 }

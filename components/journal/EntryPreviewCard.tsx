@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import type { JournalEntry } from "@/lib/types/journal";
 import { formatEntryDate, formatLastEdited } from "@/lib/utils/date";
+import { isCloudinarySecureUrl } from "@/lib/cloudinary/delivery";
 import { SyncStatus } from "./SyncStatus";
 
 interface EntryPreviewCardProps {
@@ -116,6 +117,7 @@ export function EntryPreviewCard({ entry, className }: EntryPreviewCardProps) {
                     entry.thumbnailAlt ?? `Photograph attached to ${entry.title}`
                   }
                   fill
+                  unoptimized={isCloudinarySecureUrl(entry.thumbnailUrl)}
                   sizes="(max-width: 639px) 100vw, 128px"
                   className="object-cover transition-transform duration-300 group-hover:scale-[1.02]"
                 />

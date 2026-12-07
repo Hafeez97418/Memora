@@ -4,3 +4,4 @@ export * from "./entries";
 export * from "./attachments";
 export * from "./tags";
 export * from "./sync";
+export * from "./cloudinary";

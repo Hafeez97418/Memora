@@ -1,0 +1,609 @@
+# Memora — Phase 7: Image & Media Management (T31–T34)
+
+Act as a senior full-stack engineer specializing in Next.js App Router, TypeScript, Cloudinary, secure signed uploads, Dexie.js, Neon PostgreSQL, Drizzle ORM, and offline-first synchronization.
+
+Your task is to **implement Phase 7 (T31–T34) directly in the existing Memora repository**.
+
+Do not merely provide instructions or sample code. Inspect the existing implementation, implement the complete media-management workflow, run the application, and verify the results.
+
+## 1. Phase objectives
+
+- T31 — Configure Cloudinary.
+- T32 — Build the signed-upload API.
+- T33 — Implement direct browser-to-Cloudinary uploads.
+- T34 — Synchronize attachment metadata.
+
+## 2. Important: Inspect the existing project first
+
+Before making changes, inspect:
+
+1. `package.json` and existing dependencies.
+2. `.env.local` and existing environment variable names.
+3. Existing Cloudinary configuration, if any.
+4. Existing Dexie database and attachment schema.
+5. Existing local image compression and thumbnail generation.
+6. Existing journal editor and attachment UI.
+7. Existing PostgreSQL `ENTRY_ATTACHMENTS` schema.
+8. Existing Drizzle database configuration.
+9. Existing Auth.js session handling.
+10. Existing Zod validation schemas.
+11. Existing Phase 6 mutation queue.
+12. Existing sync push and pull APIs.
+13. Existing attachment synchronization logic.
+14. Existing delete and tombstone behavior.
+
+### Environment variable instructions
+
+**All required environment variables are already present in `.env.local`.**
+
+Inspect the file and reuse the existing variable names and values.
+
+Expected Cloudinary configuration generally includes:
+
+- `CLOUDINARY_CLOUD_NAME`
+- `CLOUDINARY_API_KEY`
+- `CLOUDINARY_API_SECRET`
+
+However, do not assume these exact names if the project already uses different ones.
+
+Requirements:
+
+- Never print secret values in terminal output or the final report.
+- Never expose `CLOUDINARY_API_SECRET` to browser code.
+- Never prefix the API secret with `NEXT_PUBLIC_`.
+- Never overwrite `.env.local`.
+- Do not generate new credentials.
+- Do not ask me to paste credentials that are already configured.
+- If a required variable is missing, report its name without exposing any existing values.
+- Validate environment variables server-side.
+
+Preserve all completed Phase 2–6 functionality.
+
+---
+
+# 3. T31 — Configure Cloudinary
+
+Configure Cloudinary using the existing credentials.
+
+Requirements:
+
+1. Install the official Cloudinary SDK only if it is not already installed.
+2. Create a centralized server-only Cloudinary configuration.
+3. Validate required environment variables.
+4. Configure secure HTTPS asset delivery.
+5. Use a dedicated upload folder for Memora.
+6. Organize assets consistently, preferably by authenticated user and entry.
+7. Use unique public IDs to avoid accidental overwrites.
+8. Avoid exposing API secrets in client bundles.
+
+Suggested structure:
+
+```text
+lib/
+  cloudinary/
+    server.ts
+    config.ts
+    types.ts
+    upload-signature.ts
+```
+
+Adapt this structure to the existing codebase.
+
+### Upload folder organization
+
+Use a predictable structure such as:
+
+```text
+memora/
+  users/
+    {userId}/
+      entries/
+        {entryId}/
+          {attachmentId}
+```
+
+Requirements:
+
+- Derive `userId` from the authenticated server-side session.
+- Validate entry ownership or timeline membership before authorizing an upload.
+- Never trust a client-supplied user ID.
+- Ensure public IDs cannot collide.
+- Do not make the Cloudinary folder publicly writable.
+
+### Image transformation policy
+
+Preserve the existing local image compression workflow.
+
+Cloudinary should receive already-compressed images where practical.
+
+Configure sensible delivery transformations for:
+
+- Full-size display.
+- Journal thumbnails.
+- Responsive image delivery.
+
+Avoid unnecessary recompression or quality loss.
+
+Do not change the original local Blob or thumbnail data in Dexie merely because an upload succeeds.
+
+---
+
+# 4. T32 — Build the signed-upload API
+
+Implement:
+
+`POST /api/v1/cloudinary/sign`
+
+This endpoint generates a secure Cloudinary upload signature.
+
+### Authentication
+
+- Require a valid Auth.js session.
+- Derive the user ID from the server-side session.
+- Reject unauthenticated requests.
+- Never trust a browser-provided user ID.
+
+### Authorization
+
+Before generating an upload signature:
+
+1. Validate the entry ID.
+2. Load the corresponding entry.
+3. Verify the entry exists and is not deleted.
+4. Verify the authenticated user has permission to attach media to that entry.
+5. Verify the user's timeline membership and role.
+6. Reject viewers and unauthorized users.
+7. Prevent uploads to another user's private timeline.
+
+Reuse Phase 5 authorization helpers wherever possible.
+
+### Request validation
+
+Use Zod.
+
+Validate:
+
+- `entryId`
+- `attachmentId`
+- `mimeType`
+- `fileSizeBytes`
+- Any other required upload metadata.
+
+Requirements:
+
+- Accept only supported image formats.
+- Set a reasonable maximum upload size.
+- Reject invalid MIME types.
+- Reject malformed UUIDs.
+- Do not trust client-provided folder names or public IDs.
+
+### Signature generation
+
+Generate a signed upload request using the official Cloudinary server SDK.
+
+The server should determine:
+
+- Cloudinary upload folder.
+- Public ID.
+- Timestamp.
+- Allowed resource type.
+- Relevant upload constraints.
+
+Return only the information required for the browser to perform the signed upload, such as:
+
+- Cloud name.
+- API key.
+- Timestamp.
+- Signature.
+- Public ID.
+- Folder.
+- Any required signed parameters.
+
+**Never return the API secret.**
+
+Use Cloudinary's documented signature-generation mechanism. Do not invent a custom signing algorithm.
+
+### Response
+
+Return a structured response with the upload parameters.
+
+Use appropriate HTTP status codes:
+
+- `400` — Invalid request.
+- `401` — Unauthenticated.
+- `403` — Unauthorized.
+- `404` — Entry not found or inaccessible.
+- `500` — Internal server error.
+
+Do not expose internal stack traces.
+
+---
+
+# 5. T33 — Implement direct browser-to-Cloudinary uploads
+
+Implement the browser upload workflow.
+
+The architecture must be:
+
+```text
+Browser
+  |
+  | Request upload signature
+  v
+Memora Next.js API
+  |
+  | Validate session and authorization
+  | Generate signature
+  v
+Browser
+  |
+  | Upload image directly using signed parameters
+  v
+Cloudinary
+  |
+  | Return secure URL and asset metadata
+  v
+Browser
+  |
+  | Update local attachment record
+  | Queue metadata synchronization
+  v
+Dexie + Phase 6 Sync Engine
+```
+
+### Upload behavior
+
+When the user attaches a photo:
+
+1. Save the selected image locally first.
+2. Compress the image using the existing Phase 3 implementation.
+3. Generate and preserve the local thumbnail.
+4. Store the Blob in Dexie.
+5. Display the local image immediately.
+6. Mark the attachment as pending upload.
+7. If online, request a signed upload from the server.
+8. Upload directly to Cloudinary from the browser.
+9. Receive the Cloudinary upload response.
+10. Update the local attachment record with cloud metadata.
+11. Queue metadata synchronization through the existing Phase 6 mutation queue.
+
+### Offline behavior
+
+When offline:
+
+- Save the image in Dexie.
+- Display it immediately using the existing local preview mechanism.
+- Mark it as pending upload.
+- Do not fail the journal save.
+- Automatically retry the upload when connectivity returns.
+
+The user must never lose an image because Cloudinary is unavailable.
+
+### Upload states
+
+Implement clear attachment states:
+
+- `local_only`
+- `pending_upload`
+- `uploading`
+- `uploaded`
+- `upload_failed`
+
+Keep upload state separate from journal entry synchronization state.
+
+For example, an image may be uploaded to Cloudinary while its metadata is still waiting for synchronization with PostgreSQL.
+
+### Upload queue
+
+Create or extend a durable attachment-upload queue.
+
+Requirements:
+
+- Persist upload state in Dexie.
+- Recover interrupted uploads after refresh.
+- Avoid duplicate uploads.
+- Reuse stable attachment IDs.
+- Use deterministic Cloudinary public IDs where safe.
+- Retry temporary failures with exponential backoff.
+- Allow manual retry.
+- Do not retry permanent validation or authorization failures indefinitely.
+
+Use Web Locks or integrate with the existing Phase 6 coordination mechanism to prevent duplicate uploads across tabs.
+
+### Upload security
+
+- Never expose the API secret.
+- Never allow arbitrary upload folders.
+- Never trust a client-provided Cloudinary public ID without validating it.
+- Ensure the signed parameters are constrained.
+- Do not accept arbitrary remote image URLs as upload sources.
+- Do not upload files belonging to unauthorized entries.
+
+---
+
+# 6. T34 — Synchronize attachment metadata
+
+Integrate successful Cloudinary uploads with the existing PostgreSQL attachment records and Phase 6 synchronization engine.
+
+The `ENTRY_ATTACHMENTS` table should contain cloud metadata, not image binaries.
+
+Use the existing schema, extending it safely if necessary.
+
+### Metadata to synchronize
+
+At minimum:
+
+- `id`
+- `entry_id`
+- `cloudinary_public_id`
+- `cloudinary_secure_url`
+- `mime_type`
+- `width`
+- `height`
+- `file_size_bytes`
+- `sort_order`
+- `created_at`
+- `deleted_at`
+
+Add other useful fields only where justified, such as:
+
+- `resource_type`
+- `format`
+- `uploaded_at`
+- `updated_at`
+- `version`
+
+### Synchronization rules
+
+1. Keep local Blob data in Dexie.
+2. Keep local thumbnails in Dexie.
+3. Never send image binaries through the sync push API.
+4. Once Cloudinary upload succeeds, update the local attachment record.
+5. Enqueue the metadata mutation using the existing Phase 6 mutation queue.
+6. Synchronize metadata to PostgreSQL.
+7. Retrieve metadata for attachments belonging to authorized timelines.
+8. Preserve stable attachment IDs between local and cloud records.
+9. Make metadata synchronization idempotent.
+10. Avoid duplicate attachment rows.
+
+### Important: Upload and metadata sync are separate operations
+
+A successful Cloudinary upload does not mean PostgreSQL metadata synchronization succeeded.
+
+Handle these states independently.
+
+Example:
+
+- Cloudinary upload: successful.
+- PostgreSQL metadata sync: pending.
+
+The image must remain available locally and its cloud metadata must be retried later.
+
+### Pull behavior
+
+When another authenticated device pulls an entry:
+
+- Retrieve attachment metadata.
+- Display the Cloudinary image using its secure URL.
+- Generate suitable responsive delivery URLs using the established Cloudinary delivery strategy.
+- Do not download the full image into IndexedDB automatically unless the existing product architecture explicitly requires it.
+- Do not break offline access to images already cached locally.
+
+### Attachment deletion
+
+Implement safe deletion behavior.
+
+When a user deletes an attachment:
+
+1. Mark the local attachment deleted.
+2. Create a metadata tombstone.
+3. Synchronize the deletion to PostgreSQL.
+4. Ensure other devices receive the deletion.
+5. Remove the Cloudinary asset only through a secure server-side operation.
+
+Do not allow the browser to call Cloudinary's destructive API directly.
+
+If the current Phase 6 architecture does not provide a suitable deletion workflow, implement the necessary server-side foundation without breaking existing sync behavior.
+
+Use idempotent deletion so repeated requests do not cause inconsistent state.
+
+---
+
+# 7. Cloudinary asset deletion and security
+
+Implement secure server-side Cloudinary deletion if required by the existing attachment lifecycle.
+
+Requirements:
+
+- Only authenticated users may request deletion.
+- Verify attachment ownership and timeline authorization.
+- Never accept an arbitrary public ID and delete it without checking the database record.
+- Use the stored Cloudinary public ID.
+- Perform destructive operations server-side.
+- Ensure repeated deletion requests are safe.
+- Preserve the database tombstone even if Cloudinary deletion temporarily fails.
+- Retry cleanup safely.
+- Do not expose the Cloudinary API secret.
+
+Do not physically remove the database attachment record before the deletion has been recorded in the synchronization system.
+
+---
+
+# 8. UI integration
+
+Reuse existing Memora components and design tokens.
+
+Do not redesign the journal editor.
+
+Integrate the new upload states into the existing attachment UI.
+
+Display understandable statuses such as:
+
+- Saved on this device.
+- Waiting to upload.
+- Uploading photo.
+- Photo uploaded.
+- Upload failed — retry.
+- Syncing photo details.
+
+Requirements:
+
+- Local image preview appears immediately.
+- Uploading does not block typing.
+- Multiple attachments can upload independently.
+- Users can remove an attachment.
+- Upload failures do not remove local files.
+- Show useful retry controls.
+- Maintain responsive image layouts.
+
+Avoid unnecessary progress indicators or animations.
+
+---
+
+# 9. Database and Dexie migrations
+
+Inspect both local and server schemas before modifying them.
+
+If new fields or tables are required:
+
+- Create safe Dexie version migrations.
+- Create Drizzle migrations.
+- Preserve existing attachment records.
+- Preserve local Blob data.
+- Preserve existing Cloudinary metadata if present.
+- Avoid destructive database resets.
+- Ensure existing users can continue using previously created journal entries.
+
+Do not assume every existing attachment has a Cloudinary URL.
+
+Older attachments may be local-only and must remain valid.
+
+---
+
+# 10. Testing and acceptance criteria
+
+Do not mark Phase 7 complete until these scenarios have been tested.
+
+## Cloudinary configuration
+
+- [ ] Existing environment variables are detected.
+- [ ] Server configuration initializes correctly.
+- [ ] No secrets appear in browser bundles.
+- [ ] No secrets are printed in logs.
+
+## Signed-upload API
+
+- [ ] Authenticated authorized user receives a valid signature.
+- [ ] Unauthenticated requests are rejected.
+- [ ] Unauthorized timeline access is rejected.
+- [ ] Invalid attachment IDs are rejected.
+- [ ] Unsupported MIME types are rejected.
+- [ ] Oversized uploads are rejected.
+- [ ] API secret is never returned.
+
+## Direct uploads
+
+- [ ] Browser uploads directly to Cloudinary.
+- [ ] Local Blob is saved before cloud upload.
+- [ ] Local preview appears immediately.
+- [ ] Upload success updates local attachment metadata.
+- [ ] Upload failure preserves the local Blob.
+- [ ] Refresh recovers pending uploads.
+- [ ] Offline attachment creation works.
+- [ ] Reconnection triggers upload retry.
+- [ ] Duplicate uploads are prevented.
+
+## Metadata synchronization
+
+- [ ] Cloudinary metadata reaches PostgreSQL.
+- [ ] Duplicate metadata mutations are idempotent.
+- [ ] Attachment metadata appears on a second authenticated device.
+- [ ] Cloudinary URLs load correctly.
+- [ ] Local Blob data is never sent through the sync API.
+- [ ] Pending metadata sync survives refresh.
+
+## Deletion
+
+- [ ] Attachment deletion updates local state.
+- [ ] Tombstones synchronize.
+- [ ] Other devices receive deletion.
+- [ ] Cloudinary deletion is server-side.
+- [ ] Repeated deletion requests are safe.
+- [ ] Failed Cloudinary deletion does not erase the tombstone.
+
+## Regression
+
+- [ ] Offline journal creation still works.
+- [ ] Offline image attachments still work.
+- [ ] Existing autosave still works.
+- [ ] Phase 6 synchronization still works.
+- [ ] Conflict handling remains functional.
+- [ ] Auth.js and timeline authorization remain intact.
+- [ ] Existing dashboard and journal UI remain intact.
+
+---
+
+# 11. Explicitly out of scope
+
+Do not implement:
+
+- New authentication providers.
+- New journal editor architecture.
+- Replacement of Dexie.
+- Full image binary synchronization through PostgreSQL.
+- Public unauthenticated uploads.
+- End-to-end encryption.
+- Unrelated UI redesign.
+- Features belonging to later project phases.
+
+---
+
+# 12. Final verification
+
+Run:
+
+1. TypeScript checks.
+2. ESLint.
+3. Production build.
+4. Drizzle migration checks.
+5. Signed-upload API tests.
+6. Cloudinary upload integration tests.
+7. Dexie persistence tests.
+8. Metadata synchronization tests.
+9. Attachment deletion tests.
+10. Offline/online browser tests.
+
+For Cloudinary integration tests, use the existing configured credentials. Do not claim that a real upload succeeded unless it was actually tested.
+
+If credentials are invalid or Cloudinary is unreachable, distinguish implementation correctness from external integration verification.
+
+Fix all errors introduced by your changes.
+
+---
+
+# 13. Final completion report
+
+Report:
+
+1. T31–T34 completion status.
+2. Existing environment variables detected by name only.
+3. Cloudinary configuration implemented.
+4. Signed-upload API implementation.
+5. Authorization and validation rules.
+6. Direct browser upload workflow.
+7. Offline upload queue behavior.
+8. Attachment metadata synchronization.
+9. Deletion and cleanup behavior.
+10. Dexie and PostgreSQL migrations.
+11. Files created and modified.
+12. Tests performed and actual results.
+13. TypeScript, lint, and production build results.
+14. Any remaining manual configuration or unresolved issues.
+
+**Do not claim that Cloudinary integration works merely because the SDK is installed or an API route exists. Verify a real signed upload and confirm that its metadata reaches PostgreSQL.**
+
+## Definition of Done
+
+A user can attach an image while offline. Memora stores it locally and displays it immediately. When connectivity returns, the browser obtains a secure upload signature, uploads the image directly to Cloudinary, updates its local metadata, and synchronizes the metadata with PostgreSQL. Other authorized devices can retrieve and display the image. Deletion propagates safely without losing local data or compromising Cloudinary credentials.
+
+Complete the entire phase while preserving all existing Phase 2–6 functionality.

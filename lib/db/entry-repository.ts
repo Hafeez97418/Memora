@@ -16,6 +16,7 @@ import {
   enqueueEntryMutationInTx,
   notifyLocalMutation,
 } from "@/lib/sync/mutation-queue";
+import { buildCloudinaryDeliveryUrl } from "@/lib/cloudinary/delivery";
 import { ensureDatabaseOpen, type MemoraDatabase } from "./database";
 
 export interface CreateEntryInput {
@@ -110,7 +111,11 @@ export function toJournalEntryPreview(
     entryDate: entry.entry_date,
     lastEditedAt: entry.updated_at,
     tags: entry.tags && entry.tags.length > 0 ? entry.tags : undefined,
-    thumbnailUrl: primaryAttachment?.local_thumb_data_url,
+    thumbnailUrl:
+      primaryAttachment?.local_thumb_data_url ||
+      (primaryAttachment?.cloudinary_url
+        ? buildCloudinaryDeliveryUrl(primaryAttachment.cloudinary_url, "card")
+        : undefined),
     thumbnailAlt:
       primaryAttachment?.alt_text ??
       (primaryAttachment

@@ -6,6 +6,10 @@ import {
 import { pullCloudChanges } from "@/lib/sync/pull-changes";
 import { pushPendingMutationsBatch } from "@/lib/sync/push-mutations";
 import { withSyncLock, type SyncLockMode } from "@/lib/sync/sync-lock";
+import {
+  recoverStaleUploadingAttachments,
+  uploadPendingAttachmentsBatch,
+} from "@/lib/cloudinary/direct-upload";
 
 export const LAST_SYNCED_AT_KEY = "last_synced_at";
 export const LAST_SYNC_ERROR_KEY = "last_sync_error";
@@ -17,6 +21,7 @@ export interface SyncCycleSummary {
   lockMode: SyncLockMode;
   recoveredStaleCount: number;
   pushedAppliedCount: number;
+  uploadedAttachmentsCount: number;
   pulledEntriesCount: number;
   pulledAttachmentsCount: number;
   conflictsDetected: number;
@@ -49,16 +54,21 @@ export async function runSyncCycle(options?: {
 
   const lockResult = await withSyncLock(
     async () => {
-      const recoveredStaleCount = await recoverStaleProcessingMutations(db);
+      const [recoveredMutations, recoveredUploads] = await Promise.all([
+        recoverStaleProcessingMutations(db),
+        recoverStaleUploadingAttachments(db),
+      ]);
+      const recoveredStaleCount = recoveredMutations + recoveredUploads;
 
       let pushedAppliedCount = 0;
+      let uploadedAttachmentsCount = 0;
       let conflictsDetected = 0;
       let authRequired = false;
       let networkError = false;
       let errorMessage: string | null = null;
       let earliestRetryAt: string | null = null;
 
-      // 1. Push ready local mutations in bounded batches
+      // 1. Push ready local mutations in bounded batches (ensuring parent entries exist in Neon)
       for (let i = 0; i < MAX_PUSH_BATCHES_PER_CYCLE; i += 1) {
         const pushRes = await pushPendingMutationsBatch({
           db,
@@ -91,7 +101,60 @@ export async function runSyncCycle(options?: {
         }
       }
 
-      // 2. Pull incremental cloud changes if push did not hit auth/network interruption
+      // 2. Direct browser-to-Cloudinary uploads for ready local photos (under the same Web Lock)
+      if (!authRequired && !networkError) {
+        const uploadRes = await uploadPendingAttachmentsBatch({
+          db,
+          fetchImpl: options?.fetchImpl,
+        });
+
+        uploadedAttachmentsCount = uploadRes.uploadedCount;
+
+        if (
+          uploadRes.nextRetryAt &&
+          (!earliestRetryAt || uploadRes.nextRetryAt < earliestRetryAt)
+        ) {
+          earliestRetryAt = uploadRes.nextRetryAt;
+        }
+
+        if (uploadRes.authRequired) {
+          authRequired = true;
+        } else if (uploadRes.uploadedCount > 0) {
+          // 3. Push newly enqueued Cloudinary attachment metadata mutations to Neon immediately
+          for (let i = 0; i < MAX_PUSH_BATCHES_PER_CYCLE; i += 1) {
+            const metaPushRes = await pushPendingMutationsBatch({
+              db,
+              fetchImpl: options?.fetchImpl,
+            });
+            pushedAppliedCount += metaPushRes.appliedCount;
+            conflictsDetected += metaPushRes.conflictCount;
+
+            if (
+              metaPushRes.nextRetryAt &&
+              (!earliestRetryAt || metaPushRes.nextRetryAt < earliestRetryAt)
+            ) {
+              earliestRetryAt = metaPushRes.nextRetryAt;
+            }
+            if (metaPushRes.authRequired) {
+              authRequired = true;
+              break;
+            }
+            if (metaPushRes.networkError) {
+              networkError = true;
+              errorMessage = "Sync paused — unable to reach server.";
+              break;
+            }
+            if (
+              !metaPushRes.hasMorePending ||
+              metaPushRes.attemptedCount === 0
+            ) {
+              break;
+            }
+          }
+        }
+      }
+
+      // 4. Pull incremental cloud changes if push did not hit auth/network interruption
       let pulledEntriesCount = 0;
       let pulledAttachmentsCount = 0;
 
@@ -135,7 +198,7 @@ export async function runSyncCycle(options?: {
         });
       }
 
-      // Check earliest scheduled retry across all pending mutations
+      // Check earliest scheduled retry across pending mutations and pending attachment uploads
       if (!earliestRetryAt && counts.pending > 0) {
         const pendingAll = await db.sync_mutations
           .where("status")
@@ -151,9 +214,24 @@ export async function runSyncCycle(options?: {
         }
       }
 
+      const pendingUploads = await db.attachments
+        .where("upload_state")
+        .equals("pending_upload")
+        .toArray();
+      for (const att of pendingUploads) {
+        if (
+          att.deleted_at === null &&
+          att.upload_next_retry_at &&
+          (!earliestRetryAt || att.upload_next_retry_at < earliestRetryAt)
+        ) {
+          earliestRetryAt = att.upload_next_retry_at;
+        }
+      }
+
       return {
         recoveredStaleCount,
         pushedAppliedCount,
+        uploadedAttachmentsCount,
         pulledEntriesCount,
         pulledAttachmentsCount,
         conflictsDetected,
@@ -177,6 +255,7 @@ export async function runSyncCycle(options?: {
       lockMode: lockResult.mode,
       recoveredStaleCount: 0,
       pushedAppliedCount: 0,
+      uploadedAttachmentsCount: 0,
       pulledEntriesCount: 0,
       pulledAttachmentsCount: 0,
       conflictsDetected: 0,

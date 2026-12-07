@@ -14,6 +14,7 @@ export type EntryVisibility = "private" | "shared";
 
 export type AttachmentUploadState =
   | "local_only"
+  | "pending_upload"
   | "uploading"
   | "uploaded"
   | "upload_failed";
@@ -64,10 +65,14 @@ export interface LocalEntryAttachment {
   sort_order: number;
   created_at: string;
   deleted_at: string | null;
-  /** Future-ready metadata for Phase 7 Cloudinary synchronization */
+  /** Cloud media metadata for Phase 7 Cloudinary synchronization */
   cloudinary_public_id?: string | null;
   cloudinary_url?: string | null;
   upload_state?: AttachmentUploadState;
+  upload_attempts?: number;
+  upload_next_retry_at?: string | null;
+  upload_error?: string | null;
+  uploaded_at?: string | null;
   server_synced?: boolean;
   alt_text?: string | null;
 }

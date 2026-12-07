@@ -32,7 +32,13 @@ export const entryAttachments = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .defaultNow()
       .notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .defaultNow()
+      .notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    cloudinaryDeletedAt: timestamp("cloudinary_deleted_at", {
+      withTimezone: true,
+    }),
   },
   (table) => [
     index("entry_attachments_entry_sort_idx").on(

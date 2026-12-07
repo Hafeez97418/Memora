@@ -95,9 +95,10 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
     }
 
     const db = getMemoraDb();
-    const [mutations, allConflicts, lastSyncedRec, lastErrorRec] =
+    const [mutations, attachments, allConflicts, lastSyncedRec, lastErrorRec] =
       await Promise.all([
         db.sync_mutations.toArray(),
+        db.attachments.toArray(),
         db.sync_conflicts.toArray(),
         db.sync_state.get(LAST_SYNCED_AT_KEY),
         db.sync_state.get(LAST_SYNC_ERROR_KEY),
@@ -109,6 +110,21 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
       if (m.status === "pending" || m.status === "processing") {
         pendingCount += 1;
       } else if (m.status === "failed") {
+        failedCount += 1;
+      }
+    }
+
+    for (const att of attachments) {
+      if (att.deleted_at !== null || att.cloudinary_url) continue;
+      const hasBlob =
+        att.local_blob instanceof Blob && att.local_blob.size > 0;
+      if (!hasBlob) continue;
+      if (
+        att.upload_state === "pending_upload" ||
+        att.upload_state === "uploading"
+      ) {
+        pendingCount += 1;
+      } else if (att.upload_state === "upload_failed") {
         failedCount += 1;
       }
     }
@@ -173,6 +189,24 @@ export function SyncProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const retryFailed = React.useCallback(async () => {
+    if (isIndexedDBAvailable()) {
+      const db = getMemoraDb();
+      await db.transaction("rw", db.attachments, async () => {
+        const failedAtts = await db.attachments
+          .where("upload_state")
+          .equals("upload_failed")
+          .toArray();
+        for (const att of failedAtts) {
+          if (att.deleted_at !== null || att.cloudinary_url) continue;
+          await db.attachments.update(att.id, {
+            upload_state: "pending_upload",
+            upload_attempts: 0,
+            upload_next_retry_at: null,
+            upload_error: null,
+          });
+        }
+      });
+    }
     if (!coordinatorRef.current) return null;
     return coordinatorRef.current.retryFailedAndSync();
   }, []);

@@ -28,6 +28,14 @@ import {
   syncEntryPayloadSchema,
   type SyncPushMutationInput,
 } from "@/lib/validation/sync";
+import {
+  isValidConfiguredCloudinaryUrl,
+  isValidMemoraAttachmentPublicId,
+} from "@/lib/cloudinary/config";
+import {
+  cleanupCloudinaryAssets,
+  type AttachmentCleanupCandidate,
+} from "@/lib/cloudinary/cleanup-service";
 
 export interface SyncActor {
   id: string;
@@ -186,8 +194,11 @@ async function processSingleMutation(
   mutation: SyncPushMutationInput,
   database: MemoraPgDatabase
 ): Promise<SyncPushMutationResult> {
+  const cleanupCandidates: AttachmentCleanupCandidate[] = [];
+
   try {
-    return await database.transaction(async (tx) => {
+    const result = await database.transaction<SyncPushMutationResult>(
+      async (tx) => {
       // 1. Idempotency check: if this mutation ID was already processed, return its cached result
       const [existingReceipt] = await tx
         .select()
@@ -527,15 +538,29 @@ async function processSingleMutation(
           .where(eq(entries.id, existingEntry.id))
           .returning();
 
-        await tx
+        const tombstonedAttachments = await tx
           .update(entryAttachments)
-          .set({ deletedAt: now })
+          .set({ deletedAt: now, updatedAt: now })
           .where(
             and(
               eq(entryAttachments.entryId, existingEntry.id),
               isNull(entryAttachments.deletedAt)
             )
-          );
+          )
+          .returning({
+            id: entryAttachments.id,
+            cloudinaryPublicId: entryAttachments.cloudinaryPublicId,
+            cloudinaryDeletedAt: entryAttachments.cloudinaryDeletedAt,
+          });
+
+        for (const att of tombstonedAttachments) {
+          if (att.cloudinaryPublicId && !att.cloudinaryDeletedAt) {
+            cleanupCandidates.push({
+              attachmentId: att.id,
+              cloudinaryPublicId: att.cloudinaryPublicId,
+            });
+          }
+        }
 
         await tx.insert(syncChanges).values({
           timelineId: deleted.timelineId,
@@ -612,10 +637,22 @@ async function processSingleMutation(
           };
         }
 
-        await tx
+        const [tombstoned] = await tx
           .update(entryAttachments)
-          .set({ deletedAt: now })
-          .where(eq(entryAttachments.id, mutation.entityId));
+          .set({ deletedAt: now, updatedAt: now })
+          .where(eq(entryAttachments.id, mutation.entityId))
+          .returning({
+            id: entryAttachments.id,
+            cloudinaryPublicId: entryAttachments.cloudinaryPublicId,
+            cloudinaryDeletedAt: entryAttachments.cloudinaryDeletedAt,
+          });
+
+        if (tombstoned?.cloudinaryPublicId && !tombstoned.cloudinaryDeletedAt) {
+          cleanupCandidates.push({
+            attachmentId: tombstoned.id,
+            cloudinaryPublicId: tombstoned.cloudinaryPublicId,
+          });
+        }
 
         await tx.insert(syncChanges).values({
           timelineId: parentEntry.timelineId,
@@ -690,6 +727,47 @@ async function processSingleMutation(
         };
       }
 
+      // Security check: validate client-supplied Cloudinary public ID and secure URL
+      if (
+        attPayload.cloudinaryPublicId &&
+        !isValidMemoraAttachmentPublicId(
+          attPayload.cloudinaryPublicId,
+          attPayload.entryId,
+          mutation.entityId
+        )
+      ) {
+        return {
+          mutationId: mutation.id,
+          entityType: "attachment",
+          entityId: mutation.entityId,
+          operation: mutation.operation,
+          status: "rejected",
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid Cloudinary public ID for this attachment.",
+            retryable: false,
+          },
+        };
+      }
+
+      if (
+        attPayload.cloudinarySecureUrl &&
+        !isValidConfiguredCloudinaryUrl(attPayload.cloudinarySecureUrl)
+      ) {
+        return {
+          mutationId: mutation.id,
+          entityType: "attachment",
+          entityId: mutation.entityId,
+          operation: mutation.operation,
+          status: "rejected",
+          error: {
+            code: "VALIDATION_ERROR",
+            message: "Invalid Cloudinary secure URL.",
+            retryable: false,
+          },
+        };
+      }
+
       await tx
         .insert(entryAttachments)
         .values({
@@ -703,18 +781,28 @@ async function processSingleMutation(
           fileSizeBytes: attPayload.fileSizeBytes,
           sortOrder: attPayload.sortOrder,
           createdAt: now,
+          updatedAt: now,
           deletedAt: null,
         })
         .onConflictDoUpdate({
           target: entryAttachments.id,
           set: {
-            cloudinaryPublicId: attPayload.cloudinaryPublicId ?? null,
-            cloudinarySecureUrl: attPayload.cloudinarySecureUrl ?? null,
+            cloudinaryPublicId:
+              attPayload.cloudinaryPublicId !== undefined &&
+              attPayload.cloudinaryPublicId !== null
+                ? attPayload.cloudinaryPublicId
+                : sql`${entryAttachments.cloudinaryPublicId}`,
+            cloudinarySecureUrl:
+              attPayload.cloudinarySecureUrl !== undefined &&
+              attPayload.cloudinarySecureUrl !== null
+                ? attPayload.cloudinarySecureUrl
+                : sql`${entryAttachments.cloudinarySecureUrl}`,
             mimeType: attPayload.mimeType,
             width: attPayload.width,
             height: attPayload.height,
             fileSizeBytes: attPayload.fileSizeBytes,
             sortOrder: attPayload.sortOrder,
+            updatedAt: now,
           },
         });
 
@@ -739,6 +827,14 @@ async function processSingleMutation(
       await recordReceipt(tx, actor.id, mutation, attResult);
       return attResult;
     });
+
+    // Server-side Cloudinary asset deletion runs AFTER DB tombstones commit so
+    // transient Cloudinary outages never roll back or lose database tombstones.
+    if (cleanupCandidates.length > 0) {
+      await cleanupCloudinaryAssets(cleanupCandidates, database);
+    }
+
+    return result;
   } catch (error) {
     if (error instanceof AuthorizationError) {
       return {

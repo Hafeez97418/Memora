@@ -3,6 +3,7 @@
 import * as React from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useLiveQuery } from "dexie-react-hooks";
 import { EditorContent, useEditor, type JSONContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Placeholder from "@tiptap/extension-placeholder";
@@ -24,7 +25,9 @@ import {
   addAttachmentToEntry,
   removeAttachmentById,
   reorderEntryAttachments,
+  retryAttachmentUpload,
 } from "@/lib/db/attachment-repository";
+import { getMemoraDb, isIndexedDBAvailable } from "@/lib/db/database";
 import { MAX_ATTACHMENTS_PER_ENTRY } from "@/lib/db/schema";
 import {
   EMPTY_TIPTAP_DOC,
@@ -92,6 +95,9 @@ export function JournalEditor({
   const [isPersisted, setIsPersisted] = React.useState<boolean>(
     Boolean(initialEntry)
   );
+  const [persistedEntryId, setPersistedEntryId] = React.useState<string | null>(
+    initialEntry?.id ?? null
+  );
 
   const [title, setTitle] = React.useState<string>(initialEntry?.title ?? "");
   const [customEntryDate, setCustomEntryDate] = React.useState<string | null>(
@@ -109,7 +115,29 @@ export function JournalEditor({
   const [localAttachments, setLocalAttachments] = React.useState<
     LocalEntryAttachment[]
   >(initialAttachments);
-  const attachments = liveAttachments ?? localAttachments;
+
+  // Keep attachments live-reactive even for newly created entries on /journal/new
+  // so Cloudinary upload state updates (waiting -> uploading -> uploaded) paint immediately.
+  const queriedAttachments = useLiveQuery(async () => {
+    if (
+      liveAttachments ||
+      !hydrated ||
+      !persistedEntryId ||
+      !isIndexedDBAvailable()
+    ) {
+      return undefined;
+    }
+    const db = getMemoraDb();
+    const rows = await db.attachments
+      .where("entry_id")
+      .equals(persistedEntryId)
+      .toArray();
+    return rows
+      .filter((item) => item.deleted_at === null)
+      .sort((a, b) => a.sort_order - b.sort_order);
+  }, [liveAttachments, hydrated, persistedEntryId]);
+
+  const attachments = liveAttachments ?? queriedAttachments ?? localAttachments;
 
   const [saveStatus, setSaveStatus] = React.useState<SaveStatus>(
     initialEntry ? "saved_locally" : "idle"
@@ -201,6 +229,7 @@ export function JournalEditor({
             persistedRef.current = true;
             if (isMountedRef.current) {
               setIsPersisted(true);
+              setPersistedEntryId(id);
             }
 
             // Update URL to /journal/<id> without unmounting the active editor
@@ -517,6 +546,21 @@ export function JournalEditor({
     }
   };
 
+  const handleRetryAttachmentUpload = async (attachmentId: string) => {
+    setImageError(null);
+    try {
+      await retryAttachmentUpload(attachmentId);
+    } catch (err) {
+      if (isMountedRef.current) {
+        setImageError(
+          err instanceof Error
+            ? err.message
+            : "Could not queue photo upload retry."
+        );
+      }
+    }
+  };
+
   const handleDeleteEntry = async () => {
     setIsDeleting(true);
     setDeleteError(null);
@@ -731,6 +775,7 @@ export function JournalEditor({
               attachments={attachments}
               onRemove={handleRemoveAttachment}
               onReorder={handleReorderAttachments}
+              onRetryUpload={handleRetryAttachmentUpload}
               disabled={isUploadingImage || isDeleting}
             />
           </>

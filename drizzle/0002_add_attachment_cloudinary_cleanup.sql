@@ -1,0 +1,2 @@
+ALTER TABLE "entry_attachments" ADD COLUMN "updated_at" timestamp with time zone DEFAULT now() NOT NULL;--> statement-breakpoint
+ALTER TABLE "entry_attachments" ADD COLUMN "cloudinary_deleted_at" timestamp with time zone;

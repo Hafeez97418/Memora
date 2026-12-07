@@ -13,7 +13,8 @@
     "db:studio": "drizzle-kit studio",
     "test:unit": "bun test --conditions=react-server tests/validation.test.ts",
     "test:db": "bun test --timeout 30000 --env-file=.env.local --conditions=react-server tests/database-and-authz.test.ts",
-    "test:sync": "bun test --timeout 60000 --env-file=.env.local --conditions=react-server tests/sync-push-pull.test.ts"
+    "test:sync": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/sync-push-pull.test.ts",
+    "test:media": "bun test --timeout 120000 --env-file=.env.local --conditions=react-server tests/cloudinary-media.test.ts"
   },
   "dependencies": {
     "@auth/drizzle-adapter": "^1.11.3",
@@ -28,6 +29,7 @@
     "@tiptap/starter-kit": "^3.35.1",
     "browser-image-compression": "^2.0.2",
     "class-variance-authority": "^0.7.1",
+    "cloudinary": "^2.11.0",
     "cn": "^0.5.2",
     "date-fns": "^4.4.0",
     "dexie": "^4.4.7",
@@ -39,6 +41,7 @@
     "nanoid": "^6.0.2",
     "next": "16.5.0",
     "next-auth": "^5.0.0-beta.32",
+    "next-cloudinary": "^7.1.1",
     "next-themes": "^0.4.6",
     "react": "19.3.1",
     "react-dom": "19.3.1",

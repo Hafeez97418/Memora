@@ -77,21 +77,26 @@ function mergeCloudAttachmentIntoLocal(
   existing: LocalEntryAttachment | undefined
 ): LocalEntryAttachment {
   if (existing) {
+    const resolvedUrl =
+      cloudAttachment.cloudinarySecureUrl ?? existing.cloudinary_url ?? null;
+    const resolvedPublicId =
+      cloudAttachment.cloudinaryPublicId ??
+      existing.cloudinary_public_id ??
+      null;
     return {
       ...existing,
-      cloudinary_public_id:
-        cloudAttachment.cloudinaryPublicId ?? existing.cloudinary_public_id ?? null,
-      cloudinary_url:
-        cloudAttachment.cloudinarySecureUrl ?? existing.cloudinary_url ?? null,
+      cloudinary_public_id: resolvedPublicId,
+      cloudinary_url: resolvedUrl,
       mime_type: cloudAttachment.mimeType || existing.mime_type,
       width: cloudAttachment.width || existing.width,
       height: cloudAttachment.height || existing.height,
       file_size_bytes: cloudAttachment.fileSizeBytes || existing.file_size_bytes,
       sort_order: cloudAttachment.sortOrder,
       deleted_at: cloudAttachment.deletedAt,
-      upload_state: cloudAttachment.cloudinarySecureUrl
+      upload_state: resolvedUrl
         ? "uploaded"
-        : (existing.upload_state ?? "local_only"),
+        : (existing.upload_state ?? "pending_upload"),
+      upload_error: resolvedUrl ? null : (existing.upload_error ?? null),
       server_synced: true,
     };
   }

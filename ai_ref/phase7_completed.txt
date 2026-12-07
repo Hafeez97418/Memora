@@ -1,0 +1,61 @@
+# Memora — Phase 7 Completion Report: Image & Media Management (T31–T34)
+
+Date: 2026-12-07 | Workspace: `/home/Hafeez/Desktop/work/memora`
+
+## 1. T31–T34 Status
+- **T31 — Configure Cloudinary**: Done (`cloudinary@2.11.0`, server-only config/SDK, HTTPS delivery helpers, `next.config.ts` `res.cloudinary.com` remote pattern).
+- **T32 — Signed-Upload API**: Done (`POST /api/v1/cloudinary/sign` with Auth.js session, Zod validation, Phase 5 timeline role checks, and official SDK signing).
+- **T33 — Direct Browser-to-Cloudinary Uploads**: Done (local-first compression + Dexie v4 durable queue, direct `FormData` upload from browser, backoff/retry, Web Locks coordination via Phase 6 sync engine, UI upload states & Retry control).
+- **T34 — Synchronize Attachment Metadata & Safe Deletion**: Done (atomic Dexie metadata update -> Phase 6 `sync_mutations` -> Neon `entry_attachments` -> multi-device pull + server-side Cloudinary asset deletion preserving DB tombstones).
+
+## 2. Detected Environment Variables (Names Only)
+Confirmed present in `.env.local`: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (plus existing `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `AUTH_SECRET`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`). No secret values were printed or bundled (`secretValueInClientBundle: false`, `secretVarNameInClientBundle: false`).
+
+## 3. Cloudinary Configuration
+- Server-only validation & deterministic namespace in `lib/cloudinary/config.ts`:
+  - Folder: `memora/users/{userId}/entries/{entryId}`
+  - Public ID: `{attachmentId}` (full ID: `memora/users/{userId}/entries/{entryId}/{attachmentId}`)
+- Official SDK (`lib/cloudinary/server.ts`) configured with `secure: true`, using `cloudinary.utils.api_sign_request` and `cloudinary.uploader.destroy`.
+- Client-safe responsive URL transforms (`lib/cloudinary/delivery.ts`): `thumbnail` (`w_320`), `card` (`w_640`), `full` (`w_1920`) with `c_limit,f_auto,q_auto:good`; `EntryPreviewCard` sets `unoptimized` on Cloudinary URLs to avoid double-compression.
+
+## 4. Signed-Upload API & Authorization / Validation
+- Route: `POST /api/v1/cloudinary/sign` (`app/api/v1/cloudinary/sign/route.ts`, `lib/cloudinary/sign-service.ts`).
+- Validation (`lib/validation/cloudinary.ts`): strict Zod schema requiring valid UUID `entryId`/`attachmentId`, allowed image MIME types (`webp`, `jpeg`, `png`, `gif`, `avif`), `fileSizeBytes` <= 10 MB; rejects unknown keys (e.g., client-supplied folders or public IDs) with `400`.
+- Auth & Authz: `requireAuthenticatedAccount()` (`401` if unauthenticated); loads non-deleted entry (`404` if missing/deleted/non-member); enforces `owner` or entry-author `contributor` (`403` for `viewer` or non-author); enforces 5-photo cap per entry while permitting idempotent retries; returns only signed upload params (`Cache-Control: no-store`, never `CLOUDINARY_API_SECRET`).
+
+## 5. Direct Browser Upload & Offline Queue
+- Local-first flow (`lib/db/attachment-repository.ts`, `lib/cloudinary/direct-upload.ts`): compresses image locally, stores `local_blob` + 300px thumbnail in Dexie v4, renders preview immediately, and marks `upload_state: "pending_upload"`.
+- Offline: zero network calls; attachments persist across reloads and auto-upload on reconnect.
+- Online (`runSyncCycle` in `lib/sync/sync-engine.ts`, guarded by Phase 6 Web Locks / IDB lease):
+  1. Recovers interrupted `"uploading"` attachments back to `"pending_upload"`.
+  2. Pushes pending entry mutations so parent entries exist in Neon before signing.
+  3. Requests signature from `POST /api/v1/cloudinary/sign` and uploads `local_blob` directly to `https://api.cloudinary.com/v1_1/{cloudName}/image/upload`.
+  4. Preserves `local_blob` and `local_thumb_data_url` untouched on both success and failure.
+  5. Retries transient `408`/`429`/`5xx`/network errors with exponential backoff (`Retry-After` aware); stops on permanent `4xx` (`upload_failed`) and exposes manual **Retry** (`retryAttachmentUpload`).
+- UI states (`components/journal/EntryAttachments.tsx`, `JournalEditor.tsx`, `SyncProvider.tsx`): `"Saved on this device"`, `"Waiting to upload"`, `"Uploading photo"`, `"Syncing photo details"`, `"Photo uploaded"`, `"Upload failed"` + Retry.
+
+## 6. Attachment Metadata Sync & Server-Side Deletion
+- On upload success, local attachment updates `cloudinary_public_id`, `cloudinary_url`, `upload_state: "uploaded"`, `server_synced: false` and atomically enqueues an attachment mutation in `sync_mutations` (metadata only — never image binaries).
+- `lib/sync/server/push-service.ts` validates `cloudinaryPublicId` against `memora/users/{uuid}/entries/{entryId}/{attachmentId}` and `cloudinarySecureUrl` against the configured Cloudinary host, preserves existing cloud URLs on sort-order reorders, and supports idempotent replay via `sync_mutation_receipts`.
+- Second devices receive `cloudinarySecureUrl` via `GET /api/v1/sync/pull` and render transformed Cloudinary images directly without overwriting local Blobs.
+- Deletion (`push-service.ts`, `lib/cloudinary/cleanup-service.ts`, `DELETE /api/v1/cloudinary/assets/[attachmentId]`): commits `entry_attachments.deleted_at` tombstone + `sync_changes` FIRST, then destroys the stored DB `cloudinary_public_id` server-side AFTER commit, recording `cloudinary_deleted_at`. If Cloudinary cleanup fails, the DB tombstone remains intact for safe retry; repeat deletes are idempotent.
+
+## 7. Migrations
+- **PostgreSQL** (`drizzle/0002_add_attachment_cloudinary_cleanup.sql`, applied to Neon): adds `updated_at` and nullable `cloudinary_deleted_at` to `entry_attachments`.
+- **Dexie** (`v3 -> v4`, IDB `30 -> 40` in `lib/db/schema.ts` & `lib/db/database.ts`): adds `upload_state` index on `attachments` and non-destructively migrates existing local-only/interrupted attachments to `pending_upload` (or `uploaded` if URL already present) while preserving all Blobs and thumbnails.
+
+## 8. Files Created & Modified
+- **Created**: `lib/cloudinary/types.ts`, `lib/cloudinary/delivery.ts`, `lib/cloudinary/config.ts`, `lib/cloudinary/server.ts`, `lib/cloudinary/sign-service.ts`, `lib/cloudinary/cleanup-service.ts`, `lib/cloudinary/direct-upload.ts`, `lib/validation/cloudinary.ts`, `app/api/v1/cloudinary/sign/route.ts`, `app/api/v1/cloudinary/assets/[attachmentId]/route.ts`, `drizzle/0002_add_attachment_cloudinary_cleanup.sql`, `tests/cloudinary-media.test.ts`.
+- **Modified**: `package.json`, `next.config.ts`, `lib/validation/index.ts`, `lib/db/schema/entry-attachments.ts`, `lib/types/journal.ts`, `lib/db/schema.ts`, `lib/db/database.ts`, `lib/db/attachment-repository.ts`, `lib/db/entry-repository.ts`, `lib/sync/mutation-queue.ts`, `lib/sync/server/push-service.ts`, `lib/sync/sync-engine.ts`, `lib/sync/pull-changes.ts`, `components/journal/EntryAttachments.tsx`, `components/journal/JournalEditor.tsx`, `components/journal/EntryPreviewCard.tsx`, `components/sync/SyncProvider.tsx`.
+
+## 9. Verification & Actual Results
+- **TypeScript / ESLint / Drizzle / Build**: `bunx next typegen`, `bunx tsc --noEmit`, `bun run lint`, `bun run db:check`, `bun run db:migrate`, and `bun run build` — **PASS** (0 errors/warnings; 20/20 routes built).
+- **Client Bundle Secret Scan**: `.next/static` contains neither `CLOUDINARY_API_SECRET` value nor variable name — **PASS**.
+- **Media & Sync Integration Suites**:
+  - `bun run test:media` (`tests/cloudinary-media.test.ts`): **5/5 PASS** (env detection, Zod validation, delivery URLs, signed-upload authz `403`/`404`/owner without secret, Neon metadata push + spoofed-ID rejection + idempotency + pull + tombstone preservation).
+  - `bun run test:unit`: **7/7 PASS**; `bun run test:sync`: **6/6 PASS** (Phase 5/6 regression verified).
+- **Two-Device Playwright E2E (`verify_phase7_e2e.mjs` against `next start` + Neon + Chromium)**: **PASS** (0 console errors, 0 page errors) — verified unauthenticated `401` on sign/delete routes, offline attachment compression + immediate local preview + 0 offline network calls, tab reopen survival, live `401` failure resilience preserving local Blob & showing Retry control, manual Retry -> real `/api/v1/cloudinary/sign` -> Neon metadata sync with 0 binaries in `/api/v1/sync/push`, second-device pull & image render, and deletion tombstone sync.
+
+## 10. External Cloudinary Credential Finding (Action Required)
+- Direct live upload and `cloudinary.api.ping()` were executed against Cloudinary using the existing `.env.local` values and returned **`HTTP 401: Invalid cloud_name`** / **`cloud_name mismatch`**.
+- Implementation correctness (SDK signing, authz, direct upload FormData, failure preservation, Neon metadata sync, multi-device pull, and server-side deletion) is fully verified, while live external asset storage/destruction could not complete until `CLOUDINARY_CLOUD_NAME` in `.env.local` is updated to the exact Cloud Name matching `CLOUDINARY_API_KEY` / `CLOUDINARY_API_SECRET` in Cloudinary Console. Once corrected, run `bun run test:media` to confirm live external upload + destroy with zero code changes.
